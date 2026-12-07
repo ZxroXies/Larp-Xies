@@ -11687,26 +11687,12 @@ impl Host {
             self.settle(&mut submitted, WHY_MOST);
             settled += settling.elapsed();
         }
-        // The pieces' uploads (`crate::pieces`): ahead of everything of
-        // this submission (merged into `small_and_heap_send` when copy batching is ON).
-        if !crate::perf_flags::opt_copy_batch() {
-            crate::submitzones::to(crate::submitzones::Place::PiecesSend);
-            self.pieces_send(this_submission);
-        }
-        // Textures of the title's events (`crate::texevents`): their copies
-        // ahead of this submission's lists, then the slots the events wrote.
-        crate::submitzones::to(crate::submitzones::Place::TextureSend);
-        self.texture_send(this_submission, prelude_sends.as_mut());
-        // Buffer objects (`crate::bufobj`, diagnostics): the lists that used
-        // one while a write lock on it was open, against the lock now; and
-        // the check's sweep, once a frame.
-        // An object a list used under an open write lock: the title wrote
-        // the bytes the list reads before it recorded the use, and the
-        // close that would send them up has not come or comes later. Its
-        // bytes as they are now go up ahead of this submission, as the
-        // console's GPU reads them when the list runs.
-        // Each object goes up once a submission however many of its lists used it: every
-        // upload lands ahead of all of them and reads the same title memory.
+        // Buffer objects (`crate::bufobj`, diagnostics): flush any object a list
+        // used under an open write lock BEFORE kicking off the copy queue so
+        // `small_and_heap_send` (and the non-batched copy paths) can submit and
+        // signal all buffer/piece/heap uploads ahead of `texture_send`,
+        // overlapping copy-queue PCIe DMA with `texture_send`'s CPU & graphics
+        // work instead of serializing graphics behind a late copy fence.
         let mut sent_objects = std::collections::HashSet::new();
         for l in runs.iter() {
             // Diagnostics: the list's uses of textures against the title's
@@ -11730,12 +11716,17 @@ impl Host {
         }
         #[cfg(feature = "diagnostics")]
         crate::bufobj::check::sweep();
-        // Taken buffers' and buffer objects' bytes
-        // (`crate::shadow::owned_sends`): up ahead of everything.
-        crate::submitzones::to(crate::submitzones::Place::SmallSend);
+        // Pieces, taken buffers, buffer objects, and the fed heap: kick off all
+        // copy-queue uploads and signal the copy fence BEFORE `texture_send` so
+        // PCIe transfers run concurrently with `texture_send`, `sparse`,
+        // `card_before`, and `Touch::of`.
         if crate::perf_flags::opt_copy_batch() {
+            crate::submitzones::to(crate::submitzones::Place::SmallSend);
             self.small_and_heap_send(this_submission, prelude_sends.as_mut());
         } else {
+            crate::submitzones::to(crate::submitzones::Place::PiecesSend);
+            self.pieces_send(this_submission);
+            crate::submitzones::to(crate::submitzones::Place::SmallSend);
             if crate::shadow::owned_sends_waiting() {
                 self.small_send(this_submission, prelude_sends.as_mut());
             }
@@ -11746,10 +11737,11 @@ impl Host {
                 crate::heapfeed::send(self, this_submission);
             }
         }
-        // Signal the copy fence immediately after all copy uploads for this
-        // submission are sent so the copy queue completes and signals
-        // concurrently with sparse/card_before/Touch::of prep work.
         self.signal_copies();
+        // Textures of the title's events (`crate::texevents`): their copies
+        // ahead of this submission's lists, then the slots the events wrote.
+        crate::submitzones::to(crate::submitzones::Place::TextureSend);
+        self.texture_send(this_submission, prelude_sends.as_mut());
         // Tile mappings of reserved buffers (`crate::sparse`): the memory of
         // what the lists of this submission and later ones use, on the
         // graphics queue ahead of them.
