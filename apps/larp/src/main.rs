@@ -23,6 +23,7 @@ mod nvprofile;
 mod pieces;
 mod recommend;
 mod run;
+mod scratch;
 mod shader;
 mod subrender;
 #[cfg(windows)]

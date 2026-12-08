@@ -1033,6 +1033,12 @@ pub fn stacks_at_stall(dump: fn()) {
     crate::stall::stacks_with(dump);
 }
 
+/// The stall observer appends each report to `file` too (`logs\stalls.log`;
+/// `crate::stall`).
+pub fn stalls_log_to(file: std::path::PathBuf) {
+    crate::stall::log_to(file);
+}
+
 pub use make::{ask_skip_new, configure_graphics_pipeline_residency, skip_new_status};
 
 /// Keeps compiled host pipelines, and the list of the pipelines the title
