@@ -153,6 +153,7 @@ pub use host::{
 pub use output_mode::{set_default_present_cap, set_present_size};
 pub use hostmem::title_wc_heap;
 pub use vram::nvidia_vram_mb;
+pub use tdr::{REMOVAL_MARK as TDR_REMOVAL_MARK, ROOMY_DELAY as TDR_ROOMY_DELAY};
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
