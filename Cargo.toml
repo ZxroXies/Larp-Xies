@@ -75,6 +75,13 @@ lto = "thin"
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p larp --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
+[profile.fatlto]
+# The test build: release plus fat LTO and one codegen unit, with
+# `RUSTFLAGS=-C target-cpu=x86-64-v3` (Ryzen 7 5800X has AVX2).
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
 [profile.diag]
 inherits = "release"
 
