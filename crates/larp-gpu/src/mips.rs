@@ -1744,10 +1744,22 @@ impl Store {
 /// An explicit launch limit takes precedence over the target-based ceiling,
 /// with a budget for the card's memory (`target`) or without one (then
 /// nothing is kept unless the limit asks for it).
+///
+/// A card whose target is under 9 GiB keeps a forty-eighth of it (128 MiB at
+/// the least): its memory is what fills first, and every byte the cache
+/// holds is one the title's next texture cannot have. The cache changes no
+/// picture, only whether a texture read again after leaving the view is
+/// read from disk. Larger cards keep a twenty-fourth, as before (128-512
+/// MiB). The figures are the target, not the budget: on an 8 GiB card the
+/// target is about 6.4 GiB, so the cache falls from about 268 MiB to about
+/// 134 MiB.
 fn kept_limit(target: Option<u64>, cap: Option<u64>) -> u64 {
     match (cap, target) {
         (Some(cap), _) => cap,
-        (None, Some(target)) => (target / 24).clamp(128 << 20, 512 << 20),
+        (None, Some(target)) => {
+            let divisor = if target < (9 << 30) { 48 } else { 24 };
+            (target / divisor).clamp(128 << 20, 512 << 20)
+        }
         (None, None) => 0,
     }
 }
@@ -1776,7 +1788,11 @@ mod kept_cap_tests {
     #[test]
     fn the_mip_ceiling_scales_with_the_target_and_honours_explicit_limits() {
         assert_eq!(kept_limit(Some(0), None), 128 << 20);
-        assert_eq!(kept_limit(Some(7680 << 20), None), 320 << 20);
+        // 8 GiB card: a target of about 6.4 GiB, a forty-eighth of it.
+        assert_eq!(kept_limit(Some(7680 << 20), None), 160 << 20);
+        // A 9 GiB target and above keep a twenty-fourth, as before.
+        assert_eq!(kept_limit(Some(9 << 30), None), 384 << 20);
+        assert_eq!(kept_limit(Some(16 << 30), None), 512 << 20);
         assert_eq!(kept_limit(Some(u64::MAX), None), 512 << 20);
         assert_eq!(kept_limit(Some(7680 << 20), Some(0)), 0);
         assert_eq!(kept_limit(Some(7680 << 20), Some(1024 << 20)), 1024 << 20);
