@@ -4823,7 +4823,7 @@ fn mirrored(start: u64, len: u64) -> Option<Shadow> {
     });
     let (buffer, data) = match placed {
         Some(made) => made,
-        None => host.shared_buffer(crate::hostmem::Pool::Copies, size)?,
+        None => host.shared_zeroed(crate::hostmem::Pool::Copies, size)?,
     };
     crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
     let (buffer, card) = match card_for(size) {
