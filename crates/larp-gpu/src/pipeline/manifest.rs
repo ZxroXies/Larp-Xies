@@ -47,8 +47,14 @@ const HEADER: usize = MAGIC.len() + IDENTITY;
 const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
-/// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 15] = [
+/// runtime knobs, logging, and the start options the settings menu writes
+/// into the environment (`run::menu_choices`) or the picture knobs the menu
+/// and `settings.ini` set. None of those changes a title pipeline's
+/// description, so a change of one must not start a new warm manifest: a
+/// new manifest retranslates every listed pipeline once (one 16 GiB run:
+/// 151 s instead of 38 s after `fg_backend` was set).
+const RUNTIME_ONLY: &[&str] = &[
+    // Pipeline warming and this switch itself.
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -59,14 +65,82 @@ const RUNTIME_ONLY: [&str; 15] = [
     "LARP_PIPELINE_HOLD_PRIORITY",
     "LARP_PIPELINE_BLOBS_MEMORY_MB",
     "LARP_WORKER_STACK_MB",
+    "LARP_WARM_MANIFEST",
+    // Logging and diagnostics that do not describe a pipeline.
     "LARP_LOG",
     "LARP_CARD_TIMES",
     "LARP_TRACY_FINE",
     "LARP_TRACY_WAIT",
-    "LARP_WARM_MANIFEST",
+    "LARP_STACKS_AT_KILL",
+    "LARP_TITLE_WATCHDOG",
+    "LARP_WAIT_SPIN_US",
+    "LARP_GUARD_HOT",
+    // Start options the settings menu sets (`run::menu_choices`).
+    "LARP_CONTROLS",
+    "LARP_CONTROLS_INI",
+    "LARP_PROMPTS",
+    "LARP_HAPTICS_GAIN_DB",
+    "LARP_NO_ADVISOR",
+    "LARP_STRETCH",
+    "LARP_DISPLAY_MODE",
+    "LARP_TRAINER",
+    "LARP_NO_MODS",
+    "LARP_LANGUAGE",
+    "LARP_DARK_TITLE",
+    "LARP_SKIP_INTRO",
+    "LARP_SKIP_BINK",
+    // Picture, display and frame-generation knobs: they change resources or
+    // the swap chain, not a pipeline's description.
+    "LARP_FRAME_RATE",
+    "LARP_RESOLUTION",
+    "LARP_UPSCALER",
+    "LARP_UPSCALER_SCALE",
+    "LARP_SHARPENING",
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_GENERATOR",
+    "LARP_REFLEX",
+    "LARP_REFLEX_SLEEP",
+    "LARP_HDR",
+    "LARP_HDR_MAX_NITS",
+    "LARP_HDR_PAPER_WHITE",
+    "LARP_EXPOSURE",
+    "LARP_TEXTURE_DETAIL",
+    "LARP_HUD_PLACEMENT",
+    "LARP_HUD_SCALE",
+    "LARP_FIRST_PERSON",
+    "LARP_NO_TEARING",
+    "LARP_PERF_OVERLAY",
+    // Memory and streaming policy: the card's budget, not a pipeline's.
+    "LARP_KEPT_MIPS_MB",
+    "LARP_RT_POSITIONS_MB",
+    "LARP_HOST_RAM_FLOOR_MB",
+    "LARP_RESIDENCY_PRIORITY",
+    "LARP_TITLE_MEMORY",
+    "LARP_AUDIO_LOCK",
+    "LARP_DSP_REVERB",
+    "LARP_ALLOW_NO_RT",
 ];
 /// Nor do those with these prefixes.
-const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
+const RUNTIME_ONLY_PREFIXES: &[&str] = &[
+    "LARP_PRELOAD_",
+    "LARP_LOG_",
+    "LARP_TRACY_",
+    // The menu's frame generation and panel options (`LARP_FG_*`,
+    // `LARP_MFG_*`, `LARP_PANEL_*`), and the upscaler/FG model folders.
+    "LARP_FG_",
+    "LARP_MFG_",
+    "LARP_STREAMLINE_",
+    "LARP_DLSS_",
+    "LARP_FSR_",
+    "LARP_DITTOSR_",
+    "LARP_MVFG_",
+    "LARP_PANEL_",
+    // Controller, mouse and haptics options.
+    "LARP_DS_",
+    "LARP_PAD_",
+    "LARP_MOUSE_",
+    "LARP_HAPTICS_",
+];
 
 /// `LARP_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,10 +675,15 @@ mod tests {
             "LARP_PIPELINE_WAIT_MS", "LARP_PIPELINE_HOLD_PRIORITY", "LARP_WORKER_STACK_MB", "LARP_LOG",
             "LARP_LOG_FILE", "LARP_CARD_TIMES", "LARP_WARM_MANIFEST", "larp_log", "PATH", "LARPX",
             "LARP_SHADER_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs",
+            "LARP_FG_BACKEND", "LARP_PERF_OVERLAY", "LARP_DISPLAY_MODE", "LARP_FRAME_RATE",
+            "LARP_UPSCALER_SCALE", "LARP_DLSS_PRESET", "LARP_DS_TRIGGERS", "LARP_PANEL_SCALE",
         ];
         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
-        assert_eq!(names, [&b"LARP_PRELOADX"[..], b"LARP_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]);
+        assert_eq!(
+            names,
+            [&b"LARP_PRELOADX"[..], b"LARP_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]
+        );
     }
 
     #[test]
@@ -630,7 +709,17 @@ mod tests {
             assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
             assert!(!RUNTIME_ONLY.contains(&input), "{input} is listed as runtime-only");
         }
-        for knob in RUNTIME_ONLY {
+        for &knob in RUNTIME_ONLY {
+            assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
+        }
+        // The menu's knobs are the ones that cost a retranslate when a new
+        // manifest is started (one run: 151 s against 38 s).
+        for knob in [
+            "LARP_FG_BACKEND", "LARP_MFG_UNLOCKER", "LARP_PERF_OVERLAY", "LARP_DISPLAY_MODE",
+            "LARP_FRAME_RATE", "LARP_RESOLUTION", "LARP_UPSCALER", "LARP_UPSCALER_SCALE",
+            "LARP_FRAME_GENERATION", "LARP_FRAME_GENERATOR", "LARP_REFLEX", "LARP_HDR",
+            "LARP_EXPOSURE", "LARP_TEXTURE_DETAIL", "LARP_DS_TRIGGERS", "LARP_PANEL_SCALE",
+        ] {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
         }
     }
