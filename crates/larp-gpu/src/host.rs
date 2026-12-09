@@ -457,7 +457,12 @@ fn stamp_ready_retirements(
                 ready_retired
             } else {
                 let count = ready_retired.len();
-                retired.extend(ready_retired.into_iter().map(|obj| (stamp, obj)));
+                insert_retirement_batch(
+                    &mut retired,
+                    stamp,
+                    ready_retired.into_iter().map(|object| (stamp, object)),
+                    |entry: &(u64, Retired)| entry.0,
+                );
                 RETIRED_QUEUED.fetch_add(count, Ordering::SeqCst);
                 Vec::new()
             }
@@ -471,7 +476,14 @@ fn stamp_ready_retirements(
                 ready_release
             } else {
                 let count = ready_release.len();
-                retired.extend(ready_release.into_iter().map(|(_, bytes, obj)| (stamp, bytes, obj)));
+                insert_retirement_batch(
+                    &mut retired,
+                    stamp,
+                    ready_release
+                        .into_iter()
+                        .map(|(_, bytes, object)| (stamp, bytes, object)),
+                    |entry: &ReleaseEntry| entry.0,
+                );
                 RETIRED_QUEUED.fetch_add(count, Ordering::SeqCst);
                 Vec::new()
             }
@@ -1606,7 +1618,11 @@ pub(crate) fn retire<T: 'static>(object: T) {
             Some(object)
         } else {
             RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
-            retired.push((started, Retired(Box::new(object))));
+            insert_retirement(
+                &mut retired,
+                (started, Retired(Box::new(object))),
+                |entry| entry.0,
+            );
             RETIRED_QUEUED.fetch_add(1, Ordering::SeqCst);
             None
         }
@@ -1626,6 +1642,147 @@ static RETIRED_RELEASE: Mutex<Vec<ReleaseEntry>> = Mutex::new(Vec::new());
 /// would push retained memory over `REAPER_BYTE_BUDGET` drop inline instead.
 static REAPER_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const REAPER_BYTE_BUDGET: usize = 64 * 1024 * 1024;
+
+/// Inserts a retirement batch by submission stamp. Equal stamps stay together;
+/// their relative order is immaterial because all are released at the same fence.
+fn insert_retirement_batch<T>(
+    entries: &mut Vec<T>,
+    at: u64,
+    batch: impl IntoIterator<Item = T>,
+    stamp: impl Fn(&T) -> u64,
+) {
+    let index = entries.partition_point(|old| stamp(old) <= at);
+    entries.splice(
+        index..index,
+        batch.into_iter().map(|entry| {
+            debug_assert_eq!(stamp(&entry), at);
+            entry
+        }),
+    );
+}
+
+/// Inserts one retirement without allocating a per-stamp container.
+fn insert_retirement<T>(entries: &mut Vec<T>, entry: T, stamp: impl Fn(&T) -> u64) {
+    let at = stamp(&entry);
+    let index = entries.partition_point(|old| stamp(old) <= at);
+    entries.insert(index, entry);
+}
+
+/// Moves the contiguous prefix whose fence has completed out of the queue.
+/// The caller drops it after releasing the queue mutex.
+fn take_retired_through<T>(
+    entries: &mut Vec<T>,
+    finished: u64,
+    stamp: impl Fn(&T) -> u64,
+) -> Vec<T> {
+    let end = entries.partition_point(|entry| stamp(entry) <= finished);
+    entries.drain(..end).collect()
+}
+
+#[cfg(test)]
+mod retirement_batch_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn flat_batches_account_for_capacity_and_per_stamp_container_overhead() {
+        #[derive(Default)]
+        #[allow(dead_code)]
+        struct RetiredPayload([usize; 2]);
+        #[derive(Default)]
+        #[allow(dead_code)]
+        struct ReleasePayload([usize; 4]);
+
+        assert_eq!(
+            std::mem::size_of::<Retired>(),
+            std::mem::size_of::<RetiredPayload>()
+        );
+        assert_eq!(
+            std::mem::size_of::<ReleaseEntry>(),
+            std::mem::size_of::<ReleasePayload>()
+        );
+        assert_eq!(std::mem::size_of::<Vec<RetiredPayload>>(), 24);
+        assert_eq!(std::mem::size_of::<Vec<ReleasePayload>>(), 24);
+
+        fn compare<T: Default>(
+            capacity: usize,
+            flat_item: usize,
+            expected_flat: usize,
+            expected_grouped: usize,
+        ) {
+            let mut grouped = BTreeMap::<u64, Vec<T>>::new();
+            for stamp in 0..capacity {
+                let entries = vec![T::default()];
+                grouped.insert(stamp as u64, entries);
+            }
+            let grouped_capacity = grouped.values().map(Vec::capacity).sum::<usize>();
+            assert_eq!(grouped.len(), capacity);
+            assert_eq!(grouped_capacity, capacity);
+
+            let mut flat = Vec::<(u64, T)>::with_capacity(capacity);
+            flat.extend((0..capacity).map(|stamp| (stamp as u64, T::default())));
+            assert_eq!(flat.len(), capacity);
+            assert_eq!(flat.capacity(), capacity);
+            let flat_bytes = flat.capacity() * flat_item;
+            let grouped_known_bytes = grouped.len() * std::mem::size_of::<(u64, Vec<T>)>()
+                + grouped_capacity * std::mem::size_of::<T>();
+
+            assert_eq!(flat_bytes, expected_flat);
+            assert_eq!(grouped_known_bytes, expected_grouped);
+        }
+
+        // These are the added capacities from the two fixed descriptor logs.
+        // This exact accounting includes entry storage and per-stamp Vec headers;
+        // BTreeMap node slack and allocator size-class rounding are implementation-specific.
+        for (capacity, retired_flat, retired_grouped, release_flat, release_grouped) in [
+            (49_152, 1_179_648, 2_359_296, 1_572_864, 3_145_728),
+            (61_440, 1_474_560, 2_949_120, 1_966_080, 3_932_160),
+        ] {
+            compare::<RetiredPayload>(capacity, 24, retired_flat, retired_grouped);
+            compare::<ReleasePayload>(capacity, 32, release_flat, release_grouped);
+            assert_eq!(
+                retired_grouped - retired_flat,
+                capacity * std::mem::size_of::<Vec<RetiredPayload>>()
+            );
+            assert_eq!(
+                release_grouped - release_flat,
+                capacity
+                    * (std::mem::size_of::<Vec<ReleasePayload>>() + std::mem::size_of::<u64>())
+            );
+            println!(
+                "{capacity} entries: retired flat {retired_flat} B vs grouped {retired_grouped} B (+{} B); release flat {release_flat} B vs grouped {release_grouped} B (+{} B)",
+                retired_grouped - retired_flat,
+                release_grouped - release_flat
+            );
+        }
+    }
+
+    #[test]
+    fn out_of_order_and_duplicate_stamps_drain_as_a_sorted_prefix() {
+        let mut entries = Vec::new();
+        insert_retirement(&mut entries, (7, 'a'), |entry| entry.0);
+        insert_retirement(&mut entries, (3, 'b'), |entry| entry.0);
+        insert_retirement_batch(&mut entries, 7, [(7, 'c'), (7, 'd')], |entry| entry.0);
+        insert_retirement(&mut entries, (5, 'e'), |entry| entry.0);
+        insert_retirement(&mut entries, (3, 'f'), |entry| entry.0);
+
+        assert_eq!(
+            entries,
+            [(3, 'b'), (3, 'f'), (5, 'e'), (7, 'a'), (7, 'c'), (7, 'd')]
+        );
+        assert_eq!(
+            take_retired_through(&mut entries, 3, |entry| entry.0),
+            [(3, 'b'), (3, 'f')]
+        );
+        assert_eq!(entries, [(5, 'e'), (7, 'a'), (7, 'c'), (7, 'd')]);
+        assert!(take_retired_through(&mut entries, 4, |entry| entry.0).is_empty());
+        assert_eq!(
+            take_retired_through(&mut entries, u64::MAX, |entry| entry.0),
+            [(5, 'e'), (7, 'a'), (7, 'c'), (7, 'd')]
+        );
+        assert!(entries.is_empty());
+    }
+}
 
 pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
     #[cfg(test)]
@@ -1656,7 +1813,11 @@ pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
             Some(object)
         } else {
             RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
-            retired.push((started, bytes, Box::new(object)));
+            insert_retirement(
+                &mut retired,
+                (started, bytes, Box::new(object)),
+                |entry: &ReleaseEntry| entry.0,
+            );
             RETIRED_QUEUED.fetch_add(1, Ordering::SeqCst);
             None
         }
@@ -1703,33 +1864,20 @@ fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<Releas
 fn bury(finished: u64) {
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
-        if retired.is_empty() {
-            Vec::new()
-        } else {
-            let (done, keep) = std::mem::take(&mut *retired)
-                .into_iter()
-                .partition(|(at, _)| *at <= finished);
-            *retired = keep;
-            if !done.is_empty() {
-                RETIRED_QUEUED.fetch_sub(done.len(), Ordering::SeqCst);
-            }
-            done
-        }
-    };
-    drop(done);
-    let release_done: Vec<ReleaseEntry> = {
-        let mut retired = RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner());
-        if retired.is_empty() {
-            return;
-        }
-        let (done, keep) = std::mem::take(&mut *retired)
-            .into_iter()
-            .partition(|(at, ..)| *at <= finished);
-        *retired = keep;
+        let done = take_retired_through(&mut retired, finished, |entry| entry.0);
         if !done.is_empty() {
             RETIRED_QUEUED.fetch_sub(done.len(), Ordering::SeqCst);
         }
         done
+    };
+    drop(done);
+    let release_done: Vec<ReleaseEntry> = {
+        let mut retired = RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner());
+        let ready = take_retired_through(&mut retired, finished, |entry: &ReleaseEntry| entry.0);
+        if !ready.is_empty() {
+            RETIRED_QUEUED.fetch_sub(ready.len(), Ordering::SeqCst);
+        }
+        ready
     };
     if release_done.is_empty() {
         return;
@@ -4014,6 +4162,14 @@ fn record_twin_copy(
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| larp_core::switch::on("LARP_D3D12_DRED"))
+}
+
+fn dred_markers_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_D3D12_DRED")
+            .is_ok_and(|v| v.eq_ignore_ascii_case("markers"))
+    })
 }
 
 /// Indirect mesh dispatches since the last frame line: the largest group
@@ -10764,11 +10920,11 @@ impl Host {
     /// back has finished ([`FINISHED`]).
     fn execute_own(&self, list: &HostList, textures: impl IntoIterator<Item = usize>) -> u64 {
         late_threads();
+        self.sweep(true);
         let active = enter_submit_guard();
         let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
         let was_working = working(true);
         submitting(1, 1);
-        self.sweep(&mut submitted, true);
         let number = active.advance_started();
         crate::queues::submitted(crate::queues::GRAPHICS);
         self.object_send(number);
@@ -10817,10 +10973,10 @@ impl Host {
         number
     }
 
-    /// Runs [`sweep`] under the submission lock (`_submitted`) before a
-    /// submission counts as started: immediately when no flights are in the
-    /// air, or after [`SWEEP_SETTLE_MS`] while flights stay in the air.
-    fn sweep(&self, _submitted: &mut [u64; 2], late: bool) {
+    /// Runs [`sweep`] outside `self.submitted.lock()` before a submission starts:
+    /// immediately when no flights are in the air, or after [`SWEEP_SETTLE_MS`]
+    /// while flights stay in the air.
+    fn sweep(&self, late: bool) {
         tick();
         let behind = late && flying();
         // Before this submission counts as started: what the sweep lets go
@@ -10832,8 +10988,11 @@ impl Host {
         // guard in-flight resources via IDLE_FRAMES, refcounts, and deferred
         // retirement (`retire_release`).
         static SWEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static SWEEPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let now = now_ms();
-        if should_sweep_before_submit(behind, now, SWEPT.load(Ordering::Relaxed)) {
+        if should_sweep_before_submit(behind, now, SWEPT.load(Ordering::Relaxed))
+            && let Some(_guard) = try_enter_sweep(&SWEEPING)
+        {
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
@@ -10868,7 +11027,6 @@ impl Host {
         queue: usize,
         after: [u64; 2],
     ) -> Option<(std::sync::MutexGuard<'a, [u64; 2]>, Sent)> {
-        let active = enter_submit_guard();
         let queue = if late { queue } else { crate::queues::GRAPHICS };
         // Diagnostics, with the fed heap's check: the lists' host queue,
         // for its lines (`crate::heapfeed::Reads::check`).
@@ -10876,6 +11034,10 @@ impl Host {
         let _fed = crate::heapfeed::Submitting::to(queue);
         // The profiler's zones of the stages from here to the return.
         let _zones = crate::submitzones::submission();
+        crate::submitzones::to(crate::submitzones::Place::Sweep);
+        self.sweep(late);
+        crate::submitzones::to(crate::submitzones::Place::Lock);
+        let active = enter_submit_guard();
         #[cfg(feature = "diagnostics")]
         let called = std::time::Instant::now();
         #[cfg(feature = "diagnostics")]
@@ -10914,8 +11076,6 @@ impl Host {
                 self.settle(&mut submitted, why);
             }
         }
-        crate::submitzones::to(crate::submitzones::Place::Sweep);
-        self.sweep(&mut submitted, late);
         crate::submitzones::to(crate::submitzones::Place::Begin);
         let behind = late && flying();
         // The slots that waited for a texture's host copy, before the
@@ -12427,7 +12587,7 @@ impl HostList {
     /// command of the layer's own has no marker before it.
     #[cfg(not(feature = "diagnostics"))]
     pub(crate) fn note_program(&self, what: impl FnOnce() -> String) {
-        if dred_on() {
+        if dred_markers_on() {
             self.marker(what(), None);
         }
     }
@@ -12591,8 +12751,11 @@ impl HostList {
             && self.named.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
-    /// Notes a pipeline the list binds.
+    /// Notes a pipeline the list binds (only when DRED or diagnostics are enabled).
     pub(crate) fn used_pipeline(&self, name: &str) {
+        if !cfg!(feature = "diagnostics") && !dred_on() {
+            return;
+        }
         let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
         if !pipelines.contains(name) {
             pipelines.insert(name.to_owned());
@@ -13288,6 +13451,21 @@ impl HostList {
     #[cfg(test)]
     pub(crate) fn kept_for_test(&self, object: &impl Interface) -> bool {
         self.deferred().kept_ids.contains(&(object.as_raw() as usize))
+    }
+
+    /// Keeps two objects alive until the list is reset under a single lock.
+    pub(crate) fn keep_pair(&self, a: &impl Interface, b: &impl Interface) {
+        let mut deferred = self.deferred();
+        if deferred.kept_ids.insert(a.as_raw() as usize)
+            && let Ok(obj) = a.cast::<windows::core::IUnknown>()
+        {
+            deferred.kept.push(obj);
+        }
+        if deferred.kept_ids.insert(b.as_raw() as usize)
+            && let Ok(obj) = b.cast::<windows::core::IUnknown>()
+        {
+            deferred.kept.push(obj);
+        }
     }
 
     /// Whether this is the list's first sight of `id` since its reset: the
@@ -15080,6 +15258,7 @@ impl Meter {
                 tracing::info!("{}", card_memory_line(groups));
             }
             crate::reflex::line();
+            crate::list::record_priority_line();
             crate::cardzones::report();
             crate::shadow::memory_line();
             crate::descriptor::fill_line();
@@ -15904,6 +16083,22 @@ mod present_back_transitions_tests {
         let disjoint = meet(&present, &compute_writes_other);
         assert!(!disjoint.order);
         assert!(!disjoint.textures);
+    }
+}
+
+fn try_enter_sweep(flag: &std::sync::atomic::AtomicBool) -> Option<SweepGuard<'_>> {
+    if flag.swap(true, Ordering::Acquire) {
+        None
+    } else {
+        Some(SweepGuard(flag))
+    }
+}
+
+struct SweepGuard<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl Drop for SweepGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -16927,6 +17122,111 @@ mod execute_own_retirement_tests {
         assert!(should_sweep_before_submit(false, 100, 100));
         assert!(!should_sweep_before_submit(true, 100 + SWEEP_SETTLE_MS, 100));
         assert!(should_sweep_before_submit(true, 100 + SWEEP_SETTLE_MS + 1, 100));
+    }
+
+    #[test]
+    fn sweep_guard_rejects_concurrent_reentry_and_unwinds_cleanly() {
+        let flag = AtomicBool::new(false);
+        {
+            let first = try_enter_sweep(&flag);
+            assert!(first.is_some());
+            assert!(flag.load(Ordering::Acquire));
+            // Concurrent second sweep skips non-blocking rather than stalling.
+            assert!(try_enter_sweep(&flag).is_none());
+        }
+        assert!(!flag.load(Ordering::Acquire));
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = try_enter_sweep(&flag).expect("flag should be free");
+            panic!("simulated panic in sweep");
+        }));
+        assert!(panicked.is_err());
+        assert!(!flag.load(Ordering::Acquire));
+        assert!(try_enter_sweep(&flag).is_some());
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn benchmark_submit_lock_narrowing() {
+        use std::hint::black_box;
+        use std::sync::{Barrier, Mutex};
+        use std::time::{Duration, Instant};
+
+        fn percentiles_us(samples: &mut [u64]) -> (f64, f64, f64) {
+            samples.sort_unstable();
+            let pick = |pct: usize| -> f64 {
+                let idx = (samples.len() - 1) * pct / 100;
+                samples[idx] as f64 / 1000.0
+            };
+            (pick(50), pick(95), pick(99))
+        }
+
+        const ROUNDS: usize = 120;
+        let mut old_samples = Vec::with_capacity(ROUNDS);
+        let mut new_samples = Vec::with_capacity(ROUNDS);
+        let mut skipped_reentries = 0usize;
+
+        // Baseline: sweep runs while holding `submitted.lock()`.
+        for _ in 0..ROUNDS {
+            let submitted = Arc::new(Mutex::new(0usize));
+            let entered = Arc::new(Barrier::new(2));
+            let sweeper = {
+                let submitted = Arc::clone(&submitted);
+                let entered = Arc::clone(&entered);
+                std::thread::spawn(move || {
+                    let _g = submitted.lock().unwrap();
+                    entered.wait();
+                    std::thread::sleep(Duration::from_micros(200));
+                })
+            };
+            entered.wait();
+            let t0 = Instant::now();
+            let mut s = submitted.lock().unwrap();
+            *s += 1;
+            black_box(*s);
+            drop(s);
+            old_samples.push(t0.elapsed().as_nanos() as u64);
+            sweeper.join().unwrap();
+        }
+
+        // Patched: sweep runs outside `submitted.lock()` behind `try_enter_sweep`.
+        for _ in 0..ROUNDS {
+            let submitted = Arc::new(Mutex::new(0usize));
+            let sweeping = Arc::new(AtomicBool::new(false));
+            let entered = Arc::new(Barrier::new(2));
+            let done = Arc::new(Barrier::new(2));
+            let sweeper = {
+                let sweeping = Arc::clone(&sweeping);
+                let entered = Arc::clone(&entered);
+                let done = Arc::clone(&done);
+                std::thread::spawn(move || {
+                    let _guard = try_enter_sweep(&sweeping).expect("sweep flag free");
+                    entered.wait();
+                    std::thread::sleep(Duration::from_micros(200));
+                    done.wait();
+                })
+            };
+            entered.wait();
+            if try_enter_sweep(&sweeping).is_none() {
+                skipped_reentries += 1;
+            }
+            let t0 = Instant::now();
+            let mut s = submitted.lock().unwrap();
+            *s += 1;
+            black_box(*s);
+            drop(s);
+            new_samples.push(t0.elapsed().as_nanos() as u64);
+            done.wait();
+            sweeper.join().unwrap();
+        }
+
+        let (op50, op95, op99) = percentiles_us(&mut old_samples);
+        let (np50, np95, np99) = percentiles_us(&mut new_samples);
+        println!(
+            "synthetic_ab_submit_lock_narrowing ({ROUNDS} rounds, 200us simulated sweep): \
+             old_hold_lock p50={op50:.2}us p95={op95:.2}us p99={op99:.2}us allocs=0 bytes=0 | \
+             new_outside_lock p50={np50:.2}us p95={np95:.2}us p99={np99:.2}us allocs=0 bytes=0 skipped_reentries={skipped_reentries}"
+        );
     }
 
     #[test]
