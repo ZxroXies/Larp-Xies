@@ -18,6 +18,7 @@ mod mips;
 mod mods;
 #[cfg(windows)]
 mod nvheap_auto;
+#[cfg(windows)]
 mod nvprofile;
 mod pieces;
 mod recommend;
@@ -287,26 +288,27 @@ fn main() -> Result<()> {
             #[cfg(windows)]
             let own = nvprofile::own_path();
             #[cfg(windows)]
-            let own_exe = std::env::current_exe().ok();
-            #[cfg(windows)]
             let own_again = own.as_ref().ok().cloned();
             let host = execute.then(host_name::apply);
             #[cfg(windows)]
-            let mut read = nvprofile::startup_heap(own);
-            // Below 1024 MiB: ask Windows once to raise it, then read it again
-            // before the device is made (`nvheap_auto.rs`).
-            #[cfg(windows)]
-            if execute && nvheap_auto::apply(read, own_exe.as_deref(), &exe) {
-                if let Some(own) = own_again {
-                    read = nvprofile::startup_heap(Ok(own)).or(read);
-                }
-            }
+            let read = nvprofile::startup_heap(own);
             #[cfg(not(windows))]
             let read: Option<(Option<u32>, bool)> = None;
             larp_hle::settings::shader_heap_is(read.map(|(mb, _)| mb));
             // The start options chosen in the settings menu, where the
             // environment and the command line leave them.
             let (stream_budget, card_budget) = run::menu_choices(&exe, stream_budget, card_budget);
+            // After a run that ended in a device removal, with the heap below
+            // 1024 MiB: ask the user to raise it (`nvheap_auto.rs`). Here, after
+            // the menu's choices, so its "advisor off" is honoured.
+            #[cfg(windows)]
+            let read = match execute.then(|| nvheap_auto::offer(read, own_again)).flatten() {
+                Some(after) => {
+                    larp_hle::settings::shader_heap_is(Some(after.0));
+                    Some(after)
+                }
+                None => read,
+            };
             if let Some(host) = host {
                 advisor::check(read.and_then(|(mb, same_profile)| same_profile.then_some(mb)));
                 mods::load_all(host);
