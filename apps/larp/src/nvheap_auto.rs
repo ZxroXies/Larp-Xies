@@ -85,8 +85,9 @@ pub enum Outcome {
     Failed(u32),
     /// `nv-profile` ran and the read-back shows a smaller heap.
     NotSet,
-    /// The read-back was not available (driver or lookup), or the child's
-    /// exit code was not; the change cannot be confirmed either way.
+    /// The read-back was not available (driver or lookup), the profile has
+    /// no heap value to read, or the child's exit code was not; the change
+    /// cannot be confirmed either way.
     Unverified,
 }
 
@@ -96,7 +97,7 @@ pub fn outcome(ended: larp_hle::settings::Elevated, read: Option<Option<u32>>, m
         (_, Some(Some(read))) if read >= mb => Outcome::Set,
         (Elevated::Refused, _) => Outcome::Refused,
         (Elevated::Ended(code), _) if code != 0 => Outcome::Failed(code),
-        (Elevated::Ended(_), Some(_)) => Outcome::NotSet,
+        (Elevated::Ended(_), Some(Some(_))) => Outcome::NotSet,
         (Elevated::Ended(_) | Elevated::Started, _) => Outcome::Unverified,
     }
 }
@@ -268,7 +269,8 @@ mod tests {
         assert_eq!(outcome(Ended(0), None, 2048), Outcome::Unverified);
         assert_eq!(outcome(Started, None, 2048), Outcome::Unverified);
         assert_eq!(outcome(Ended(0), Some(Some(2048)), 2048), Outcome::Set);
-        assert_eq!(outcome(Ended(0), Some(None), 2048), Outcome::NotSet);
+        // #4980 review nit: a profile with no heap value read is unknown, not smaller.
+        assert_eq!(outcome(Ended(0), Some(None), 2048), Outcome::Unverified);
         assert_eq!(outcome(Ended(0), Some(Some(512)), 2048), Outcome::NotSet);
         assert_eq!(outcome(Ended(1), None, 2048), Outcome::Failed(1));
         assert_eq!(outcome(Ended(1), Some(None), 2048), Outcome::Failed(1));
