@@ -25,6 +25,7 @@ mod recommend;
 mod run;
 mod shader;
 mod subrender;
+#[cfg(windows)]
 mod tdr_cmd;
 mod translate;
 mod ziplogs;
@@ -192,7 +193,8 @@ enum Command {
     /// restart of Windows.
     #[cfg(windows)]
     Tdr {
-        /// Seconds the GPU may take before Windows resets it (2 to 60).
+        /// Seconds the GPU may take before Windows resets it (5 to 60). Only
+        /// raises: a value already at or above it is kept.
         #[arg(long, value_name = "SECONDS")]
         delay: Option<u32>,
         /// Delete both values, back to Windows' defaults.
@@ -302,12 +304,6 @@ fn main() -> Result<()> {
             let own = nvprofile::own_path();
             #[cfg(windows)]
             let own_again = own.as_ref().ok().cloned();
-            // After a run that ended in a device removal with a short GPU
-            // timeout: offer to raise it (`tdr_cmd.rs`).
-            #[cfg(windows)]
-            if execute {
-                tdr_cmd::offer(std::env::current_exe().ok().as_deref());
-            }
             let host = execute.then(host_name::apply);
             #[cfg(windows)]
             let read = nvprofile::startup_heap(own);
