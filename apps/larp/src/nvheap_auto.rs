@@ -70,6 +70,64 @@ pub fn question(mb: u32, now: Option<u32>) -> String {
     )
 }
 
+/// How the asked write ended, from what [`elevate`] returned and the heap
+/// read back afterwards (`None`: the read-back itself was not available).
+///
+/// [`elevate`]: larp_hle::settings::elevate
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Read back at or above the size asked.
+    Set,
+    /// The Administrator prompt was refused: nothing ran.
+    Refused,
+    /// `nv-profile` ran and failed (non-zero exit), and the read-back does
+    /// not show the size.
+    Failed(u32),
+    /// `nv-profile` ran and the read-back shows a smaller heap.
+    NotSet,
+    /// The read-back was not available (driver or lookup), or the child's
+    /// exit code was not; the change cannot be confirmed either way.
+    Unverified,
+}
+
+pub fn outcome(ended: larp_hle::settings::Elevated, read: Option<Option<u32>>, mb: u32) -> Outcome {
+    use larp_hle::settings::Elevated;
+    match (ended, read) {
+        (_, Some(Some(read))) if read >= mb => Outcome::Set,
+        (Elevated::Refused, _) => Outcome::Refused,
+        (Elevated::Ended(code), _) if code != 0 => Outcome::Failed(code),
+        (Elevated::Ended(_), Some(_)) => Outcome::NotSet,
+        (Elevated::Ended(_) | Elevated::Started, _) => Outcome::Unverified,
+    }
+}
+
+/// The result dialog's text.
+pub fn result_text(mb: u32, outcome: Outcome) -> String {
+    match outcome {
+        Outcome::Set => format!(
+            "The shader heap for larp.exe is now {mb} MiB.\n\n\
+             It is certain from the next start on.\n\
+             Undo at any time: larp.exe nv-profile --remove"
+        ),
+        Outcome::Refused => format!(
+            "Nothing was changed: the Administrator prompt was refused.\n\n\
+             To do it later, from an Administrator terminal: larp.exe nv-profile --mb {mb}"
+        ),
+        Outcome::Failed(code) => format!(
+            "larp nv-profile failed (exit code {code}); the shader heap was not raised.\n\n\
+             The log (logs\\play.log) has the details; by hand: larp.exe nv-profile --mb {mb}"
+        ),
+        Outcome::NotSet => format!(
+            "larp nv-profile ran, but the driver still gives larp.exe less than {mb} MiB.\n\n\
+             By hand, from an Administrator terminal: larp.exe nv-profile --mb {mb}"
+        ),
+        Outcome::Unverified => "larp nv-profile ran, but the result could not be read back from the driver.\n\n\
+             Check it with: larp.exe nv-profile\n\
+             Undo at any time: larp.exe nv-profile --remove"
+            .to_owned(),
+    }
+}
+
 #[cfg(windows)]
 mod dialog {
     #[link(name = "user32")]
@@ -137,22 +195,7 @@ pub fn offer(heap: Option<(Option<u32>, bool)>, own: Option<String>) -> Option<(
     }
     let ended = larp_hle::settings::elevate(&format!("nv-profile --mb {mb}"), true);
     let after = own.and_then(|own| crate::nvprofile::startup_heap(Ok(own)));
-    let set = after.is_some_and(|(read, _)| read.is_some_and(|read| read >= mb));
-    let text = match (ended, set) {
-        (_, true) => format!(
-            "The shader heap for larp.exe is now {mb} MiB.\n\n\
-             It is certain from the next start on.\n\
-             Undo at any time: larp.exe nv-profile --remove"
-        ),
-        (larp_hle::settings::Elevated::Refused, _) => format!(
-            "Nothing was changed: the Administrator prompt was refused.\n\n\
-             To do it later, from an Administrator terminal: larp.exe nv-profile --mb {mb}"
-        ),
-        (ended, false) => format!(
-            "Nothing was changed: larp nv-profile did not set it ({ended:?}).\n\n\
-             The log (logs\\play.log) has the details; by hand: larp.exe nv-profile --mb {mb}"
-        ),
-    };
+    let text = result_text(mb, outcome(ended, after.map(|(read, _)| read), mb));
     println!("nvidia         shader heap offer: {}", text.lines().next().unwrap_or_default());
     dialog::tell(&text);
     after
@@ -216,5 +259,28 @@ mod tests {
         assert!(q.contains("Larp (shader heap)"));
         assert!(q.contains("nv-profile --remove"));
         assert!(q.contains("not be asked again"));
+    }
+
+    #[test]
+    fn outcome_tells_a_failure_from_an_unverified_read_back() {
+        use larp_hle::settings::Elevated::*;
+        // #4980 review: a missing read-back after a successful run is not "nothing changed".
+        assert_eq!(outcome(Ended(0), None, 2048), Outcome::Unverified);
+        assert_eq!(outcome(Started, None, 2048), Outcome::Unverified);
+        assert_eq!(outcome(Ended(0), Some(Some(2048)), 2048), Outcome::Set);
+        assert_eq!(outcome(Ended(0), Some(None), 2048), Outcome::NotSet);
+        assert_eq!(outcome(Ended(0), Some(Some(512)), 2048), Outcome::NotSet);
+        assert_eq!(outcome(Ended(1), None, 2048), Outcome::Failed(1));
+        assert_eq!(outcome(Ended(1), Some(None), 2048), Outcome::Failed(1));
+        assert_eq!(outcome(Refused, None, 2048), Outcome::Refused);
+        assert_eq!(outcome(Refused, Some(Some(2048)), 2048), Outcome::Set);
+    }
+
+    #[test]
+    fn only_a_confirmed_failure_says_nothing_changed() {
+        assert!(result_text(2048, Outcome::Refused).starts_with("Nothing was changed"));
+        assert!(!result_text(2048, Outcome::Unverified).contains("Nothing was changed"));
+        assert!(result_text(2048, Outcome::Unverified).contains("could not be read back"));
+        assert!(result_text(1024, Outcome::Refused).contains("--mb 1024"));
     }
 }
