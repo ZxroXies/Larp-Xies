@@ -17,6 +17,7 @@ mod inspect;
 mod mips;
 mod mods;
 #[cfg(windows)]
+mod nvheap_auto;
 mod nvprofile;
 mod pieces;
 mod recommend;
@@ -285,9 +286,21 @@ fn main() -> Result<()> {
             // be in place by then, or a patch gated on that name stays off.
             #[cfg(windows)]
             let own = nvprofile::own_path();
+            #[cfg(windows)]
+            let own_exe = std::env::current_exe().ok();
+            #[cfg(windows)]
+            let own_again = own.as_ref().ok().cloned();
             let host = execute.then(host_name::apply);
             #[cfg(windows)]
-            let read = nvprofile::startup_heap(own);
+            let mut read = nvprofile::startup_heap(own);
+            // Below 1024 MiB: ask Windows once to raise it, then read it again
+            // before the device is made (`nvheap_auto.rs`).
+            #[cfg(windows)]
+            if execute && nvheap_auto::apply(read, own_exe.as_deref(), &exe) {
+                if let Some(own) = own_again {
+                    read = nvprofile::startup_heap(Ok(own)).or(read);
+                }
+            }
             #[cfg(not(windows))]
             let read: Option<(Option<u32>, bool)> = None;
             larp_hle::settings::shader_heap_is(read.map(|(mb, _)| mb));
