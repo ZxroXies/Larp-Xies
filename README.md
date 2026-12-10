@@ -60,8 +60,8 @@ mix of upstream fixes, ported work from open pull requests, and our own changes.
 5. Set your graphics options, then play.
 
 The first start is slower. Later starts use the cache. The launcher does not
-change or delete your saves; they stay in
-`%LOCALAPPDATA%\larp\nuxi-test\data`.
+change or delete your saves; they stay in `data\7952987A` beside the launcher.
+The package keeps `data`, `cache` and `logs` in its own folder.
 
 You can also run `series-s.cmd` or `series-x.cmd` directly. The launcher sets
 the recommended default settings.

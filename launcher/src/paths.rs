@@ -46,13 +46,18 @@ impl Paths {
             })
             .unwrap_or_default();
 
+        let portable = test_dir.join("PORTABLE.txt").is_file();
         let data_dir = cfg
             .get("data_dir")
             .map(PathBuf::from)
             .filter(|p| p.join("settings.ini").is_file())
             .or_else(|| {
-                let local = std::env::var_os("LOCALAPPDATA")?;
-                let root = PathBuf::from(local).join("larp/nuxi-test/data");
+                let root = if portable {
+                    test_dir.join("data")
+                } else {
+                    let local = std::env::var_os("LOCALAPPDATA")?;
+                    PathBuf::from(local).join("larp/nuxi-test/data")
+                };
                 let found = find_data_dir(&root);
                 found.join("settings.ini").is_file().then_some(found)
             })
@@ -128,7 +133,7 @@ impl Paths {
     pub fn game_dir(&self) -> String {
         std::fs::read_to_string(self.test_dir.join("game-dir.txt"))
             .ok()
-            .and_then(|s| s.lines().next().map(str::trim).map(str::to_owned))
+            .and_then(|s| s.lines().next().map(clean_game_dir))
             .unwrap_or_default()
     }
 
@@ -140,7 +145,7 @@ impl Paths {
     pub fn set_game_dir(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::write(
             self.test_dir.join("game-dir.txt"),
-            format!("{}\n", dir.display()),
+            format!("{}\n", clean_game_dir(&dir.display().to_string())),
         )
     }
 
@@ -151,4 +156,40 @@ impl Paths {
 
 fn find_up(start: &Path, test: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     start.ancestors().find(|a| test(a)).map(Path::to_path_buf)
+}
+
+/// `canonicalize()` adds a Windows verbatim prefix (`\\?\`). Windows
+/// PowerShell and `Join-Path` cannot use it as a drive path, so store the
+/// plain path in `game-dir.txt`.
+fn clean_game_dir(value: &str) -> String {
+    let value = value.trim_start_matches('\u{feff}').trim().trim_matches('"');
+    let value = if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
+        format!("\\\\{rest}")
+    } else {
+        value.to_owned()
+    };
+    value
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&value)
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_game_dir;
+
+    #[test]
+    fn stores_a_plain_windows_drive_path() {
+        assert_eq!(clean_game_dir(r"\\?\E:\Game\GTA_VI"), r"E:\Game\GTA_VI");
+        assert_eq!(clean_game_dir("E:\\Game\\GTA_VI\r\n"), r"E:\Game\GTA_VI");
+        assert_eq!(clean_game_dir("\"E:\\Game\\GTA_VI\""), r"E:\Game\GTA_VI");
+    }
+
+    #[test]
+    fn keeps_a_plain_unc_path() {
+        assert_eq!(
+            clean_game_dir(r"\\?\UNC\server\share\game"),
+            r"\\server\share\game"
+        );
+    }
 }
