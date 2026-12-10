@@ -44,14 +44,16 @@ slots cleared before reuse.
 - Commits: `1c28a9de` #3859, `216cf0ed` #3635, `0f889b61` #4477,
   `eb6dde48` libdeflate 1.27, `ed257bb4` arena keep, `5ce856cb`
   `panel_average` (AVG in the small panel).
-- Builds: `1c8faa9d` (batch) and `944d09cc` (batch + AVG). Not merged into
-  `play-boost` or `main`.
+- Builds: `1c8faa9d` (batch) and `944d09cc` (batch + AVG). Merged into
+  `main` on 2026-12-10; not merged into `play-boost`.
 - City result for the batch: 20.96 average, 20.90 median, p99 82.0 ms,
   slowest 1% 11.3 FPS, 17 frames over 100 ms, one 1.86 s load. Worse tail
-  than #5145 (21.4 / 21.0 / 68.9 / 12.2 / 8). Do not keep the batch as is;
-  bisect #3635, #4477 and arena keep first.
+  than #5145 (21.4 / 21.0 / 68.9 / 12.2 / 8). The batch is in `main` for
+  testing; bisect #3635, #4477 and arena keep before a stable release.
 - AVG is opt-in in code (`panel_average`, default off), enabled in the local
-  `menu_style.ini`. Add it to the stable build separately from the batch.
+  `menu_style.ini`. It is included in this batch.
+- PGO: the `pr-5008-pgo` trial was reverted. It is not in this batch or
+  `main`. The installed game binary is this test-5 + AVG build (`944d09cc`).
 
 ### Merged upstream, not yet in our branch
 
