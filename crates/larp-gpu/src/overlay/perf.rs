@@ -2,7 +2,8 @@
 //! the last second (with the rate frame generation presents at, while it runs, in brackets after
 //! the title's) and a graph of the last frames' times, the same pair for the slowest hundredth and
 //! thousandth of the last minute's frames and for its longest frame, how busy the card is and what
-//! a frame copies, the process's and the card's memory (the card's as use / the limit of the kept
+//! a frame copies, how busy the processors are (when the launcher's CPU overlay is on), the
+//! process's and the card's memory (the card's as use / the limit of the kept
 //! textures / budget), what of the card's memory each of the layer's pools holds
 //! (`crate::hostmem`), and the host pipelines made and being made. F9 (`larp_hle`'s gameinput)
 //! goes through its sizes: small (one line painted by [`super::painted`]: the rate, the frame time
@@ -175,6 +176,133 @@ pub(crate) fn second(busy_percent: Option<f64>, copied_mb: f64) {
         Ordering::Relaxed,
     );
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
+}
+
+/// CPU use over the last second or more: this process's and the whole PC's,
+/// in percent of all the PC's logical processors, and the busiest thread of
+/// this process, in percent of one processor (near 100% that thread is what
+/// holds the frame rate back). `None` until two readings a second apart.
+fn cpu_percent() -> Option<(f32, f32, f32)> {
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// One reading: when, this process's kernel + user time, and the PC's
+    /// idle and kernel + user time (all in 100 ns units).
+    #[derive(Clone, Copy)]
+    struct Reading {
+        at: Instant,
+        process: u64,
+        idle: u64,
+        total: u64,
+    }
+    /// The last reading, the figures of the last full second, and each
+    /// thread's kernel + user time at the last reading.
+    static LAST: Mutex<(Option<Reading>, Option<(f32, f32, f32)>, Vec<(u32, u64)>)> = Mutex::new((None, None, Vec::new()));
+
+    /// Each thread of this process: its id and kernel + user time.
+    #[cfg(windows)]
+    fn threads() -> Vec<(u32, u64)> {
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetThreadTimes, OpenThread, THREAD_QUERY_LIMITED_INFORMATION};
+        let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+        let mut out = Vec::new();
+        // SAFETY: a thread snapshot walked with a sized entry; each thread
+        // handle is opened for queries only and closed.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return out;
+            }
+            let me = GetCurrentProcessId();
+            let mut entry: THREADENTRY32 = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+            let mut more = Thread32First(snap, &mut entry) != 0;
+            while more {
+                if entry.th32OwnerProcessID == me {
+                    let handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, entry.th32ThreadID);
+                    if !handle.is_null() {
+                        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+                        let (mut c, mut e, mut k, mut u) = (zero, zero, zero, zero);
+                        if GetThreadTimes(handle, &mut c, &mut e, &mut k, &mut u) != 0 {
+                            out.push((entry.th32ThreadID, ticks(k) + ticks(u)));
+                        }
+                        CloseHandle(handle);
+                    }
+                }
+                more = Thread32Next(snap, &mut entry) != 0;
+            }
+            CloseHandle(snap);
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    fn threads() -> Vec<(u32, u64)> {
+        Vec::new()
+    }
+
+    #[cfg(windows)]
+    fn read() -> Option<Reading> {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
+        let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        let (mut idle, mut sys_kernel, mut sys_user) = (zero, zero, zero);
+        // SAFETY: plain queries filling the FILETIMEs given.
+        let ok = unsafe {
+            GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) != 0
+                && GetSystemTimes(&mut idle, &mut sys_kernel, &mut sys_user) != 0
+        };
+        // The PC's kernel time includes its idle time.
+        ok.then(|| Reading {
+            at: Instant::now(),
+            process: ticks(kernel) + ticks(user),
+            idle: ticks(idle),
+            total: ticks(sys_kernel) + ticks(sys_user),
+        })
+    }
+    #[cfg(not(windows))]
+    fn read() -> Option<Reading> {
+        None
+    }
+
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = read()?;
+    match last.0 {
+        Some(before) if now.at.duration_since(before.at).as_secs_f32() >= 1.0 => {
+            let total = now.total.saturating_sub(before.total);
+            let wall = now.at.duration_since(before.at).as_secs_f64() * 1e7;
+            let threads = threads();
+            if total > 0 {
+                let busy = total.saturating_sub(now.idle.saturating_sub(before.idle));
+                let process = now.process.saturating_sub(before.process);
+                let pct = |part: u64| (part as f64 * 100.0 / total as f64).clamp(0.0, 100.0) as f32;
+                let busiest = threads
+                    .iter()
+                    .filter_map(|&(id, t)| last.2.iter().find(|p| p.0 == id).map(|p| t.saturating_sub(p.1)))
+                    .max()
+                    .unwrap_or(0);
+                let one_core = (busiest as f64 * 100.0 / wall).clamp(0.0, 100.0) as f32;
+                last.1 = Some((pct(process), pct(busy), one_core));
+            }
+            last.0 = Some(now);
+            last.2 = threads;
+        }
+        Some(_) => {}
+        None => {
+            last.0 = Some(now);
+            last.2 = threads();
+        }
+    }
+    last.1
+}
+
+/// Whether the launcher's CPU overlay setting is on. Off unless it is
+/// exactly `1`; the setting is passed as `LARP_CPU_OVERLAY` at start.
+fn cpu_overlay() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_CPU_OVERLAY").is_ok_and(|v| v.trim() == "1"))
 }
 
 pub(crate) use sampler::frame;
@@ -529,6 +657,16 @@ mod sampler {
                     format!("{busy}  {copied:.0} MB/frame"),
                     Tone::Value,
                 ));
+            }
+            if super::cpu_overlay() {
+                // The processors: this process's share of all of them, and the
+                // whole PC's (near 100% the PC is the limit, not the card).
+                if let Some((own, pc, busiest)) = super::cpu_percent() {
+                    let tone = if pc >= 90.0 { Tone::Fixed } else { Tone::Value };
+                    rows.push(line("CPU", format!("{own:.0}%  PC {pc:.0}%"), tone));
+                    let tone = if busiest >= 90.0 { Tone::Fixed } else { Tone::Value };
+                    rows.push(line("busiest thread", format!("{busiest:.0}%"), tone));
+                }
             }
             // Memory: the process's committed private memory, labelled
             // Commit, not RAM: it counts pages committed whether in the PC's

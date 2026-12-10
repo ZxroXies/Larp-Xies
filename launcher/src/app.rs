@@ -1589,6 +1589,15 @@ impl LauncherApp {
                 "Performance overlay",
                 &["off", "mini", "full"],
             );
+            check_row(
+                ui,
+                &mut menu,
+                "cpu_overlay",
+                "CPU use in F9 panel",
+                "1",
+                "0",
+                false,
+            );
             combo(
                 ui,
                 &mut menu,
@@ -2813,7 +2822,7 @@ fn advanced_value(ui: &mut Ui, doc: &mut IniDoc, key: &str, mut options: Vec<Str
 
 fn menu_options(key: &str) -> Vec<String> {
     let values = match key.to_ascii_lowercase().as_str() {
-        "mfg_unlocker" | "panel_average" | "panel_small_detail" => &["0", "1"][..],
+        "mfg_unlocker" | "panel_average" | "panel_small_detail" | "cpu_overlay" => &["0", "1"][..],
         "perf_overlay" => &["off", "mini", "full"][..],
         "panel_corner" => &["top-left", "top-right", "bottom-left", "bottom-right"][..],
         _ => return Vec::new(),

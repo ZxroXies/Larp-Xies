@@ -693,7 +693,7 @@ pub fn run() -> Result<()> {
     // The data folder larp uses, and whether `LARP_DATA_DIR` names it, read
     // as larp reads the variable (spaces and quotes trimmed, empty = unset).
     let configured = config.as_ref().map(|c| c.data_dir.clone());
-    let env_set = larp_core::config::env_path("LARP_DATA_DIR").is_some();
+    let env_set = std::env::var_os("LARP_DATA_DIR").is_some_and(|v| !v.is_empty());
     let explicit = std::env::var("LARP_CONTROLS_INI").ok();
     let cwd = std::env::current_dir().ok();
     let settings_dir = configured.as_ref().map(|d| d.join("7952987A"));

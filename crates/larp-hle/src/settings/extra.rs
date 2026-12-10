@@ -127,6 +127,7 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("0", "menu.choice.off"), ("mini", "look.perf.small"), ("1", "look.perf.medium")],
         first: Some("LARP_PERF_OVERLAY"),
     },
+    Start { key: "cpu_overlay", store: Store::Menu, values: OFF_ON, first: Some("LARP_CPU_OVERLAY") },
     Start { key: "advisor", store: Store::Menu, values: ON_OFF, first: Some("LARP_NO_ADVISOR") },
     Start {
         key: "panel_shown",
