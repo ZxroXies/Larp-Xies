@@ -22,9 +22,9 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
   Update it with
   `git --git-dir=../LarpCity-backup.git remote update --prune`.
 - Current test build: `target/test-series-s/bin/larp.exe`,
-  17,568,256 bytes, sha256 `35a153d7c2b94006...`.
-- Rollbacks: `bin/larp.exe.pre-2673` (before #2673) and
-  `bin/larp.exe.stability-picks` (the 16 picks).
+  17,570,304 bytes, sha256 `031c0c0bf354400e...` (#5145, fat LTO).
+- Rollbacks: `bin/larp.exe.pre-5145` (`35a153d7...`), `bin/larp.exe.pre-2673`
+  (before #2673) and `bin/larp.exe.stability-picks` (the 16 picks).
 - Test setup: RTX 3060 Ti 8 GB, Ryzen 7 5800X, 16 GB RAM, 1080p,
   DLSS Balanced, FG off for measurements, `stream_budget = 2800`.
 - Logs: `%LOCALAPPDATA%\larp\nuxi-test\logs\play.log` and `prewarm.log`.
@@ -35,11 +35,12 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
 
 #3758, #3883, cull-first, mip bias `auto-soft`, #764 filled levels,
 #2673 async pipelines (one-frame default; `LARP_ASYNC_PIPELINES=1` is opt-in),
-#3251 rounded reciprocals (SSR 4x4 squares), water tile shader replacement.
+#3251 rounded reciprocals (SSR 4x4 squares), water tile shader replacement,
+#3746 pager wake-on-free backoff (`ca23bff7`), #5145 retired staging
+slots cleared before reuse.
 
 ### Merged upstream, not yet in our branch
 
-- `#5145` descriptor: clear retired staging slots before reuse, +96/-3, 3 files.
 - `#4477` hooks: replace title fence spin with WaitOnAddress, +216/-3, 8 files
   (hand port; conflicts in `apps/larp/src/hooks.rs`).
 - `#4414` warn when the launch stream budget starves streaming, +64/-2
@@ -48,7 +49,6 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
 ### Open, not merged (use with care)
 
 - `#4448` release the mip lock before reading upload memory, +54/-22, draft.
-- `#3746` pager: wake-on-free backoff for refusal spin, +768/-19.
 - `#3859` heap feed: 8 shards, bytes copied outside the lock, +718/-31.
 - `#3635` split large detiles into row bands, +369/-23.
 - `#4648` Intel CLZERO patch, +766/-1 (Intel only; not for this PC).
