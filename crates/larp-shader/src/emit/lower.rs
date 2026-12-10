@@ -5295,15 +5295,6 @@ impl<'a> Lower<'a> {
         self.as_float(rb)
     }
 
-    /// `f` narrowed to an f16 in the low bits as the console's 16-bit float results are:
-    /// rounded as MODE's field for them says at this point ([`round16`]), toward zero
-    /// where the program set that (the title does around its 16-bit interpolation), else
-    /// to nearest even ([`Self::f16_bits`]). (`f` is an f32 result of halves here;
-    /// rounding it again to 16 bits gives the rounding of the exact result, 24 bits being
-    /// more than twice 11 and two.)
-    // shortcut: rounding toward +-infinity, or a mode not known at this point (paths that
-    // set it differently join, or a write of a register), rounds to nearest even; the
-    // title has neither.
     /// [`Self::f16_bits`] toward zero by the host's `legacyF32ToF16` ([`f16_rtz_native`]).
     fn f16_bits_rtz_native(&mut self, f: V) -> V {
         let c = self.cur;
@@ -5329,6 +5320,15 @@ impl<'a> Lower<'a> {
         self.s.m.select(c, is_nan, nan, r)
     }
 
+    /// `f` narrowed to an f16 in the low bits as the console's 16-bit float results are:
+    /// rounded as MODE's field for them says at this point ([`round16`]), toward zero
+    /// where the program set that (the title does around its 16-bit interpolation), else
+    /// to nearest even ([`Self::f16_bits`]). (`f` is an f32 result of halves here;
+    /// rounding it again to 16 bits gives the rounding of the exact result, 24 bits being
+    /// more than twice 11 and two.)
+    // shortcut: rounding toward +-infinity, or a mode not known at this point (paths that
+    // set it differently join, or a write of a register), rounds to nearest even; the
+    // title has neither.
     fn f16_narrow(&mut self, f: V) -> V {
         let rtz = self.mode16 == Some(3);
         self.f16_bits(f, rtz)
