@@ -21,11 +21,9 @@ echo ====================================================================
 echo  OPTIONAL: Windows Graphics "High performance" GPU preference
 echo ====================================================================
 echo.
-echo  Sets GpuPreference=2 (High performance) in Windows Graphics settings:
+echo  Sets GpuPreference=2 [High performance] in Windows Graphics settings:
 echo    %LARP_EXE%
-if exist "%GAME_DIR_FILE%" (
-    echo    (and game_scarlett_master.exe from game-dir.txt, if present)
-)
+if exist "%GAME_DIR_FILE%" echo    and game_scarlett_master.exe from game-dir.txt, if present
 echo.
 echo    [1] Add High performance GPU preference
 echo    [2] Remove GPU preference
@@ -33,30 +31,19 @@ echo    [3] Cancel
 echo.
 choice /c 123 /n /m "Press 1, 2 or 3: "
 if errorlevel 3 exit /b 0
-if errorlevel 2 (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$reg='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences';" ^
-        "if (Test-Path $reg) {" ^
-        "  Remove-ItemProperty -Path $reg -Name '%LARP_EXE%' -ErrorAction SilentlyContinue;" ^
-        "  if (Test-Path '%GAME_DIR_FILE%') {" ^
-        "    $gd=(Get-Content '%GAME_DIR_FILE%' -TotalCount 1).Trim().Trim([char]0xFEFF).Trim('\"');" ^
-        "    if ($gd) { Remove-ItemProperty -Path $reg -Name (Join-Path $gd 'game_scarlett_master.exe') -ErrorAction SilentlyContinue }" ^
-        "  }" ^
-        "}"
-    echo Removed.
-) else (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$reg='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences';" ^
-        "New-Item -Path $reg -Force | Out-Null;" ^
-        "Set-ItemProperty -Path $reg -Name '%LARP_EXE%' -Value 'GpuPreference=2;' -Type String;" ^
-        "if (Test-Path '%GAME_DIR_FILE%') {" ^
-        "  $gd=(Get-Content '%GAME_DIR_FILE%' -TotalCount 1).Trim().Trim([char]0xFEFF).Trim('\"');" ^
-        "  if ($gd) {" ^
-        "    $gexe=Join-Path $gd 'game_scarlett_master.exe';" ^
-        "    if (Test-Path $gexe) { Set-ItemProperty -Path $reg -Name $gexe -Value 'GpuPreference=2;' -Type String }" ^
-        "  }" ^
-        "}"
-    echo Added High performance GPU preference.
-)
+if errorlevel 2 goto :remove_gpu
+goto :add_gpu
+
+:remove_gpu
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$reg='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'; if (Test-Path $reg) { Remove-ItemProperty -Path $reg -Name $env:LARP_EXE -ErrorAction SilentlyContinue; if (Test-Path $env:GAME_DIR_FILE) { $gd=(Get-Content $env:GAME_DIR_FILE -TotalCount 1).Trim().Trim([char]0xFEFF).Trim([char]34); if ($gd) { Remove-ItemProperty -Path $reg -Name (Join-Path $gd 'game_scarlett_master.exe') -ErrorAction SilentlyContinue } } }"
+echo Removed.
+goto :done
+
+:add_gpu
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$reg='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'; New-Item -Path $reg -Force | Out-Null; Set-ItemProperty -Path $reg -Name $env:LARP_EXE -Value 'GpuPreference=2;' -Type String; Write-Host ('Set High performance: ' + $env:LARP_EXE); if (Test-Path $env:GAME_DIR_FILE) { $gd=(Get-Content $env:GAME_DIR_FILE -TotalCount 1).Trim().Trim([char]0xFEFF).Trim([char]34); if ($gd) { $gexe=Join-Path $gd 'game_scarlett_master.exe'; if (Test-Path $gexe) { Set-ItemProperty -Path $reg -Name $gexe -Value 'GpuPreference=2;' -Type String; Write-Host ('Set High performance: ' + $gexe) } } }"
+echo Added.
+goto :done
+
+:done
 echo.
 pause
