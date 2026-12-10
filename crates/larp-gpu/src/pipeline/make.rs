@@ -851,7 +851,31 @@ fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
 /// in any run, comes from the driver's own cache in about a millisecond
 /// even with no blob of ours (63 such in one run, the longest 1.0 ms), so
 /// only a first compile, which takes the 0.1 to 0.7 s, skips draws.
+/// The switch's own setting from the F10 menu (0: off; `SKIP_NEW_F10_MS`:
+/// on). Kept apart from the environment so the menu can change it live.
+static ASKED_SKIP_NEW_MS: AtomicU64 = AtomicU64::new(0);
+const SKIP_NEW_F10_MS: u64 = 250;
+
+/// Turns the F10 menu's skip-new draws option on or off. It takes effect at
+/// once; the environment is still read when the menu leaves it off.
+pub fn ask_skip_new(on: bool) {
+    ASKED_SKIP_NEW_MS.store(if on { SKIP_NEW_F10_MS } else { 0 }, Ordering::Relaxed);
+}
+
+/// How the F10 menu's skip-new draws option stands, for its status line.
+pub fn skip_new_status() -> String {
+    if ASKED_SKIP_NEW_MS.load(Ordering::Relaxed) != 0 {
+        format!("on ({SKIP_NEW_F10_MS} ms)")
+    } else {
+        "off".to_owned()
+    }
+}
+
 fn skip_new_for() -> Option<Duration> {
+    let asked = ASKED_SKIP_NEW_MS.load(Ordering::Relaxed);
+    if asked != 0 {
+        return Some(Duration::from_millis(asked));
+    }
     static FOR: OnceLock<Option<Duration>> = OnceLock::new();
     *FOR.get_or_init(|| {
         let limit = parse_wait_budget(std::env::var("LARP_PIPELINE_SKIP_NEW_MS").ok().as_deref());
@@ -3113,6 +3137,8 @@ mod tests {
             Arc::new(Shader {
                 stage,
                 hash: stage.to_owned(),
+                cull: false,
+                full_hash: *blake3::hash(stage.as_bytes()).as_bytes(),
                 container: Default::default(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
@@ -3149,6 +3175,8 @@ mod tests {
             Arc::new(Shader {
                 stage,
                 hash: hash.to_owned(),
+                cull: false,
+                full_hash: *blake3::hash(hash.as_bytes()).as_bytes(),
                 container: Default::default(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),

@@ -59,6 +59,9 @@ pub enum Target {
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
+    /// Opt-in skip of draws whose first graphics pipeline compiles
+    /// (`larp_gpu::pipeline` `ask_skip_new`): 0 off, 1 on.
+    PipelineSkipNew,
     /// Opt-in NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR /
     /// expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable: 0 off, 1 on.
     NvapiCvv,
@@ -109,6 +112,7 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
+            Target::PipelineSkipNew => Some("off"),
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
@@ -136,6 +140,7 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::PipelineSkipNew
             | Target::WeatherFix
             | Target::NvapiCvv
             | Target::FirstPerson
@@ -795,6 +800,16 @@ pub const SETTINGS: &[Setting] = &[
     untested("vrs_enabled", "Variable-rate shading", "Variable-rate shading.", 0x619, Kind::Bool, SWITCH, When::Now),
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     untested("texture_level_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
+    Setting {
+        key: "skip_new_pipelines",
+        page: Page::Picture,
+        label: "Skip new-pipeline draws",
+        about: "Off by default. While a new graphics pipeline compiles, the game skips that object for up to 250 ms. This can reduce first-time stutter, but objects can pop in or be missing. Takes effect immediately; no restart is needed.",
+        target: Target::PipelineSkipNew,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
 ];
 
 #[cfg(test)]
