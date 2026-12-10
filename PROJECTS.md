@@ -5,6 +5,7 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
 ## 1. LARP (our main source)
 
 - Upstream: https://github.com/larpcity/larp
+- GTA Hub backup: https://git.gtahub.st/gamingwithhomie69/larpcity
 - Our fork: https://github.com/ZxroXies/Larp-Xies
 - Local repo: this folder; branch `play-boost`, based on `stability-picks` (`600197d5`).
 - Rules: `AGENTS.md` in this repo. One change at a time, measured evidence for
@@ -61,13 +62,38 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
 
 ## 2. VODKA
 
-- https://github.com/skuza-oss/vodka
-- Active Windows D3D12 layer, 363 stars, v0.4.14 (`b957aa72`, 2026-12-09).
+- GitHub: https://github.com/skuza-oss/vodka
+- GTA Hub mirror (the one its launcher falls back to):
+  https://git.gtahub.st/skuza/vodka — it lags GitHub; on 2026-12-10 it was at
+  v0.4.13 while GitHub had v0.4.14.
+- GTA Hub read-only GitHub copy (fresher):
+  https://git.gtahub.st/github/skuza-oss--vodka
+- Active Windows D3D12 layer, 363 stars, v0.4.14 (`b957aa72`, 2026-12-09;
+  latest `e665d89`, 2026-12-10). It is a CNF-based fork, not the larpcity base.
 - It ports open LARP performance PRs rather than writing its own:
   `bcda79bd` = #3859 heap feed, #3746 pager backoff, #4648 CLZERO, #3635 detile.
 - `682324b9` = Bandaid Tier 1 CPU pack: libdeflate, libopus, XMA VLC,
   arena keep. Adds vendored `third-party/libdeflate-1.27` and new crates.
 - Also has DLAA/native and Ultra Quality modes, CPU overlay, ultrawide.
+- What to take, in order:
+  1. `#3859` 8-shard heap feed: one file (`heapfeed.rs`), +718/-31, applies
+     cleanly to this branch (checked 2026-12-10). VODKA's v0.4.14 notes claim
+     +7.4% city median on an RTX 3070. Our city is GPU-bound, so expect less;
+     the target is CPU prep and the 1% low.
+  2. `#3635` MT detile: one file (`texture.rs`), +369/-23, applies cleanly.
+     Splits large (>=16 MiB) detiles over up to 4 threads.
+  3. `libdeflate` + 256 MB arena keep (Bandaid pack): bigger, new crate and
+     vendored sources; only if the log shows load/stream CPU time.
+- Already in our build: `#3746` pager backoff, `#2811`/`#433` NVIDIA user-data
+  zero (black objects), cull-first, fat LTO.
+- Not for this PC: DLAA/UQ (visual), 4K back-buffer (1080p), Intel CLZERO,
+  libopus/XMA (audio).
+- Skip for now: `LARP_ALIAS_DIRECT`/`LARP_ASYNC_COMPUTE` (prototype),
+  sendprep/placeline (conflicts), `#3145` shader rewrite.
+- Community reports put VODKA first, LARP second, Gimzzy third for smoothness
+  on NVIDIA. The patch sets match that order: VODKA has #3859, #3635 and the
+  CPU pack; LARP has the base and #3746; Gimzzy has shadow/audio fixes but not
+  the CPU pack. Treat reports as claims, not evidence.
 - Use it as a **source of patches to read**, not as a build to copy. Its ports are
   not merged in larp and are not measured on this PC.
 - Check its commits for links to the original larp PR before porting anything.
@@ -75,6 +101,7 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
 ## 3. GimzzyLarp
 
 - https://git.gtahub.st/gimzzy/GimzzyLarp
+- No separate GitHub repo found; the GTA Hub repo is the source.
 - GPL-3.0-or-later, 14 commits, V4.5.1 (`489c750`, 2026-12-10), 20 MiB.
 - Based on larp/CNF. No game files. Tested by its author on an RTX 4070 Ti Super.
 - What it adds that we do not have:
