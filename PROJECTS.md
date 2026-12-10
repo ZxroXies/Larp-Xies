@@ -12,6 +12,14 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
   no game files or binaries in commits.
 - Where changes come from: merged PRs, open PRs, review comments, and issues.
   Check `gh pr list -R larpcity/larp --state open`.
+
+### Backup mirror
+- `../LarpCity-backup.git` (beside this folder): a bare mirror of
+  https://git.gtahub.st/gamingwithhomie69/larpcity, fetched 2026-12-10.
+  485 branches and 80 tags; main `5bceac4` merges upstream `3fe1d518`.
+  It is a separate copy, so `cargo clean` or a broken clone cannot delete it.
+  Update it with
+  `git --git-dir=../LarpCity-backup.git remote update --prune`.
 - Current test build: `target/test-series-s/bin/larp.exe`,
   17,568,256 bytes, sha256 `35a153d7c2b94006...`.
 - Rollbacks: `bin/larp.exe.pre-2673` (before #2673) and
