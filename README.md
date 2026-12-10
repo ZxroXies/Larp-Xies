@@ -22,6 +22,18 @@ own copy of the game.
 Use the latest release. Extract the ZIP to a new folder outside the game
 folder, then run `XeisPortLauncher.exe`.
 
+### Guides
+
+| Guide | What It Covers |
+|---|---|
+| **[Releases — Which One Do I Download?](docs/releases.md)** | Stable vs test channels, FULL vs UPDATE zips, updating without recompiling shaders, verifying SHA-256 |
+| **[Setup, Quick Start & Save Migration](docs/setup-and-quickstart.md)** | Required folder structure, `nv-profile`, VRAM presets (`series-s` vs `series-x`), laptop iGPU fix, save transfers, AmericasLauncher, [MFG Unlocker + Streamline](docs/setup-and-quickstart.md#6-mfg-unlocker-and-streamline-dlss-frame-generation) |
+| **[Troubleshooting, Exit Codes & Crash Offsets](docs/troubleshooting-and-crashes.md)** | Instant fixes for `-2005270523`, `-1073740791` (`WaterTarget`), `-2147483645` (`+0x3e42541`, `+0x247af2d`, etc.) |
+| **[Controls, Mouse & Keyboard, DualSense & Mods](docs/controls-and-input.md)** | Raw Input mouse capture, default PC action-game keys, custom [`controls.example.ini`](docs/controls.example.ini), native DualSense USB/BT, `mods\` loader |
+| **[Community FAQ (Q&A)](docs/faq.md)** | Why RAM/FPS is better (UMA), Ray Tracing & resolution defaults, 5–10 min 8 GB crash fix, Profile Inspector `victory.exe` mistake, building from source |
+| **[Frame Generation](docs/frame-generation.md)** | Which generator works on which card, and the OptiScaler + MFG Unlocker setup for RTX 20/30 (2x–6x; method by maraciuca and ProcyonVan) |
+| **[CLI & Environment Variables Reference](docs/environment-variables.md)** | Every `larp.exe` command and `LARP_*` environment switch |
+
 The release note gives the SHA-256 of the ZIP and of `bin/larp.exe`.
 
 ## What this build includes
