@@ -425,7 +425,7 @@ fn remove_older_drivers(root: &Path, identity: WindowsIdentity) -> (usize, u64) 
             .to_str()
             .and_then(|name| name.strip_prefix(before.as_str()))
             .and_then(|rest| rest.strip_suffix(after))
-            .filter(|hex| lower_hex(hex, 16))
+            .filter(|hex| lower_hex_text(hex, 16))
             .and_then(|hex| u64::from_str_radix(hex, 16).ok())
         else {
             continue;
@@ -466,7 +466,7 @@ fn owned_bytes(folder: &Path) -> Result<u64, PathBuf> {
     for child in std::fs::read_dir(folder).map_err(|_| folder.to_owned())? {
         let child = child.map_err(|_| folder.to_owned())?;
         let is_dir = child.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_dir && child.file_name().to_str().is_some_and(|name| lower_hex(name, 2)) {
+        if is_dir && child.file_name().to_str().is_some_and(|name| lower_hex_text(name, 2)) {
             let path = child.path();
             for file in std::fs::read_dir(&path).map_err(|_| path.clone())? {
                 bytes += own_file_bytes(&file.map_err(|_| path.clone())?, is_entry_file)?;
@@ -489,7 +489,7 @@ fn own_file_bytes(entry: &std::fs::DirEntry, own: fn(&str) -> bool) -> Result<u6
 }
 
 /// Whether `text` is `len` lower-case hex digits.
-fn lower_hex(text: &str, len: usize) -> bool {
+fn lower_hex_text(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -500,7 +500,7 @@ fn is_entry_file(name: &str) -> bool {
     let Some((entry, rest)) = name.split_at_checked(30) else {
         return false;
     };
-    lower_hex(entry, 30)
+    lower_hex_text(entry, 30)
         && (rest.is_empty()
             || rest
                 .strip_prefix('.')
