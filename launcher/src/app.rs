@@ -757,7 +757,7 @@ impl LauncherApp {
                 }
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Grand Theft Auto VI")
+                    RichText::new("SUPPORTED TITLE")
                         .size(12.0)
                         .strong()
                         .color(theme::text()),
@@ -802,7 +802,7 @@ impl LauncherApp {
                         .size(10.0)
                         .color(theme::muted()),
                     );
-                    ui.label(RichText::new("XEIS PORT // GTA VI").size(9.0).color(theme::pink()));
+                    ui.label(RichText::new("XEIS PORT // COMPAT LAYER").size(9.0).color(theme::pink()));
                 });
             });
     }
@@ -920,7 +920,7 @@ impl LauncherApp {
             ui.columns(2, |cols| {
                 let left = &mut cols[0];
                 left.label(
-                    RichText::new("WELCOME TO VICE CITY")
+                    RichText::new("WELCOME TO XEIS")
                         .size(11.0)
                         .strong()
                         .color(theme::orange()),
@@ -940,7 +940,7 @@ impl LauncherApp {
                     );
                 }
                 left.label(
-                    RichText::new("GRAND THEFT AUTO VI")
+                    RichText::new("XBOX SERIES TITLE")
                         .size(23.0)
                         .strong()
                         .color(theme::text()),

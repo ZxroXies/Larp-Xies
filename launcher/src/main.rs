@@ -50,8 +50,7 @@ fn main() -> eframe::Result<()> {
 }
 
 fn app_icon() -> Option<egui::IconData> {
-    let paths = paths::Paths::discover();
-    let image = image::open(paths.assets_dir.join("logos/symbol_logo.png")).ok()?;
+    let image = image::load_from_memory(include_bytes!("../assets/xeis.png")).ok()?;
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
     Some(egui::IconData {
