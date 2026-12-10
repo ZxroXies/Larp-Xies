@@ -38,6 +38,9 @@ struct Recorder {
     last_paint: f64,
     /// When the last frame was noted.
     last_frame: Option<Instant>,
+    /// Frames and their times since the panel opened, for the average.
+    total_frames: u64,
+    total_ms: f64,
     to_paint: Sender<Snapshot>,
 }
 
@@ -57,6 +60,8 @@ pub(super) fn frame(presents: u64) {
         counts: (presents, 0.0, 0),
         last_paint: -1e9,
         last_frame: None,
+        total_frames: 0,
+        total_ms: 0.0,
         to_paint: painter(),
     });
     let at = Instant::now();
@@ -72,6 +77,8 @@ pub(super) fn frame(presents: u64) {
         while r.minute.front().is_some_and(|f| now - f.0 > MINUTE_MS) {
             r.minute.pop_front();
         }
+        r.total_frames += 1;
+        r.total_ms += f64::from(ms);
     }
     // (Not at the first frames: a rate over a few milliseconds is not one.)
     if now - r.last_paint < EVERY.as_secs_f64() * 1000.0 || now - r.counts.1 < MIN_RATE_MS {
@@ -104,12 +111,18 @@ impl Recorder {
         let screen = (presents - presents0) as f64 / secs;
         self.counts = (presents, now, 0);
         let lows = super::perf::frame_lows(self.minute.iter().map(|f| f.1));
+        let avg_fps = if self.total_ms > 0.0 {
+            self.total_frames as f64 / (self.total_ms / 1000.0)
+        } else {
+            0.0
+        };
         let (times, _, amd, streamline) = super::perf::generation();
         let (_, height) = output();
         Snapshot {
             fps: title,
             frame_ms: if title > 0.0 { 1000.0 / title } else { 0.0 },
             low1_fps: lows.map_or(0.0, |[ms, _, _]| 1000.0 / f64::from(ms)),
+            avg_fps,
             generation: (times, amd),
             // (Through Streamline our presents are the title's: the generated ones are its own.)
             screen_fps: if times > 1 && streamline {
@@ -233,8 +246,17 @@ mod tests {
             counts: (0, 0.0, 0),
             last_paint: -1e9,
             last_frame: None,
+            total_frames: frames as u64,
+            total_ms: frames as f64 * 10.0,
             to_paint,
         }
+    }
+
+    /// The average is the rate over every counted frame since the panel opened.
+    #[test]
+    fn average_is_the_session_rate() {
+        let mut r = recorder_with(200);
+        assert!((r.snapshot(2000.0, 0).avg_fps - 100.0).abs() < 0.01);
     }
 
     /// The 1 % low is shown from 100 frames and includes the whole slow tail.
@@ -267,6 +289,7 @@ mod tests {
                 fps: 60.0,
                 frame_ms: 16.7,
                 low1_fps: 56.0,
+                avg_fps: 60.0,
                 generation: (2, false),
                 screen_fps: 120.0,
                 counted: true,

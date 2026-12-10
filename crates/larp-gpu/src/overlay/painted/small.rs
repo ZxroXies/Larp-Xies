@@ -1,5 +1,6 @@
 //! The small performance panel: one line in the style of the others, the frame rate (and with frame
-//! generation the rate shown), then unless hidden the frame time and the 1 % low.
+//! generation the rate shown), the average rate when it is on, then unless hidden the frame time
+//! and the 1 % low.
 
 use super::super::panels::{self, Part};
 use super::canvas::{Align, Canvas};
@@ -25,6 +26,10 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
     if s.generation.0 > 1 {
         parts.push(("FG".into(), 400, O_LABEL));
         parts.push((format!("{:.0}", s.screen_fps), 600, O_CYAN));
+    }
+    if panels::shows(Part::Average) && s.counted && s.avg_fps > 0.0 {
+        parts.push((format!("{:.0}", s.avg_fps), 600, O_WHITE));
+        parts.push(("AVG".into(), 400, O_LABEL));
     }
     if panels::shows(Part::SmallDetail) {
         parts.push((format!("{:.1}", s.frame_ms), 600, O_WHITE));

@@ -39,6 +39,20 @@ Last checked: 2026-12-10. Keep this file current when a source changes.
 #3746 pager wake-on-free backoff (`ca23bff7`), #5145 retired staging
 slots cleared before reuse.
 
+### Test branch `test-5` (2026-12-10)
+
+- Commits: `1c28a9de` #3859, `216cf0ed` #3635, `0f889b61` #4477,
+  `eb6dde48` libdeflate 1.27, `ed257bb4` arena keep, `5ce856cb`
+  `panel_average` (AVG in the small panel).
+- Builds: `1c8faa9d` (batch) and `944d09cc` (batch + AVG). Not merged into
+  `play-boost` or `main`.
+- City result for the batch: 20.96 average, 20.90 median, p99 82.0 ms,
+  slowest 1% 11.3 FPS, 17 frames over 100 ms, one 1.86 s load. Worse tail
+  than #5145 (21.4 / 21.0 / 68.9 / 12.2 / 8). Do not keep the batch as is;
+  bisect #3635, #4477 and arena keep first.
+- AVG is opt-in in code (`panel_average`, default off), enabled in the local
+  `menu_style.ini`. Add it to the stable build separately from the batch.
+
 ### Merged upstream, not yet in our branch
 
 - `#4477` hooks: replace title fence spin with WaitOnAddress, +216/-3, 8 files

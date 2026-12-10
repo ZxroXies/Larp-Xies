@@ -10,10 +10,12 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 pub enum Part {
     /// The frame time and the 1 % low after the rate (small).
     SmallDetail = 0,
+    /// The average rate since the panel opened (small). Off unless asked for.
+    Average = 1,
 }
 
 /// Each part's start variable and key in the menu's file.
-pub const PARTS: [(Part, &str); 1] = [(Part::SmallDetail, "panel_small_detail")];
+pub const PARTS: [(Part, &str); 2] = [(Part::SmallDetail, "panel_small_detail"), (Part::Average, "panel_average")];
 
 const UNREAD: u32 = u32::MAX;
 /// The hidden parts, a bit each ([`UNREAD`] until the start was read).
@@ -78,9 +80,14 @@ fn hidden() -> u32 {
     if h != UNREAD {
         return h;
     }
-    let read = PARTS.iter().fold(0, |acc, (part, key)| match var(key) {
-        Some(v) if off(&v) => acc | 1 << *part as u32,
-        _ => acc,
+    let read = PARTS.iter().fold(0, |acc, (part, key)| {
+        let bit = 1 << *part as u32;
+        match var(key) {
+            Some(v) if off(&v) => acc | bit,
+            // The average is opt-in: absent means hidden.
+            None if *part == Part::Average => acc | bit,
+            _ => acc,
+        }
     });
     let _ = HIDDEN.compare_exchange(UNREAD, read, Ordering::AcqRel, Ordering::Acquire);
     HIDDEN.load(Ordering::Acquire)

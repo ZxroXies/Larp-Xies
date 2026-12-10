@@ -4,10 +4,12 @@
 /// The figures a painted panel is drawn from, taken every half second.
 #[derive(Clone)]
 pub(super) struct Snapshot {
-    /// The title's frame rate, its frame time and the 1 % low's rate.
+    /// The title's frame rate, its frame time, the 1 % low's rate and the
+    /// average rate since the panel opened.
     pub(super) fps: f64,
     pub(super) frame_ms: f64,
     pub(super) low1_fps: f64,
+    pub(super) avg_fps: f64,
     /// Frame generation: frames shown for each of the title's (0: off), and whether it is AMD's.
     pub(super) generation: (u32, bool),
     /// The frames a second the screen shows (generated ones included).
