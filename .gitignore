@@ -1,3 +1,7 @@
 /target
+/launcher/target
+/XeisPortLauncher/
+/logos/
+/backgrounds/
+/thumbs/
 **/*.rs.bk
-
