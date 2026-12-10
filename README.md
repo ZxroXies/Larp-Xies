@@ -48,12 +48,11 @@ other community projects, and our own changes.
 
 - **Base:** LarpCity [v1.3.1-rc.3](https://github.com/larpcity/larp/releases/tag/v1.3.1-rc.3)
   at commit `e142346`.
-- **Selected pull requests on this branch:**
-  [#5362](https://github.com/larpcity/larp/pull/5362) (warm-start blob index),
-  [#5346](https://github.com/larpcity/larp/pull/5346) (old driver cache cleanup)
-  and [#5382](https://github.com/larpcity/larp/pull/5382) (keyboard state from
-  window events). Earlier selected work from LarpCity includes `#4477`, `#5145`,
-  `#4178`, `#3758`, `#3883`, `#3635` and `#3859`.
+- **Selected pull requests on this branch (`v0.1.1` experimental):**
+  - **CPU & command-list prep:** [#5408](https://github.com/larpcity/larp/pull/5408) (lock-free list state, dedup barrier reads, batched sparse unmaps), [#5409](https://github.com/larpcity/larp/pull/5409) (batched `fillclose`, lock-free `hudless` cache, `poolheap` packing, indexed `FreeRuns`), [#5402](https://github.com/larpcity/larp/pull/5402) (`LARP_SHARED_TABLES`), [#2581](https://github.com/larpcity/larp/pull/2581) (`LARP_COALESCE_SENDS`), [#5104](https://github.com/larpcity/larp/pull/5104) (offload list/shadow retire to `larp-reaper`), [#1432](https://github.com/larpcity/larp/pull/1432) (chunk-steal shadow workers).
+  - **Memory, uploads & streaming:** [#5400](https://github.com/larpcity/larp/pull/5400) (`ownedslab` for `<= 1 MiB` uploaded/mirrored shadow copies), [#4911](https://github.com/larpcity/larp/pull/4911) (`shared_zeroed` pooled host copies), [#3900](https://github.com/larpcity/larp/pull/3900) (dirty-span buffer uploads), [#5399](https://github.com/larpcity/larp/pull/5399) (`mips` upload retirement dedup & `slots_showing_batch`), [#2253](https://github.com/larpcity/larp/pull/2253) (overlap copy-queue uploads ahead of `texture_send`), [#5404](https://github.com/larpcity/larp/pull/5404) (transient copy heap reuse + `LARP_FILES_BUFFERED`), [#5122](https://github.com/larpcity/larp/pull/5122) (shadow relay reference fix), [#392](https://github.com/larpcity/larp/pull/392) (clamp loose WC windows).
+  - **Shaders & cache:** [#3765](https://github.com/larpcity/larp/pull/3765) (`RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES` + vectorized `trace_shadow_rays`), [#5403](https://github.com/larpcity/larp/pull/5403) (`XXH3-128` shader-cache keys), [#5406](https://github.com/larpcity/larp/pull/5406) (`LARP_CPU_REPORT=1`), [#5362](https://github.com/larpcity/larp/pull/5362) (warm-start blob index), [#5346](https://github.com/larpcity/larp/pull/5346) (old driver cache cleanup), [#5382](https://github.com/larpcity/larp/pull/5382) (keyboard state from window events).
+  - **Earlier base picks:** `#4477`, `#5145`, `#4178`, `#3758`, `#3883`, `#3635`, `#3859` (with `test-5` `arena keep` reverted to relieve `16 GB` RAM commit pressure).
 - **Community project sources:** [VODKA v0.4.15](https://github.com/skuza-oss/vodka/releases/tag/v0.4.15),
   [GimzzyLarp V4.5.1](https://git.gtahub.st/gimzzy/GimzzyLarp) and
   [LarpCity Neo](https://github.com/larpcity/larpcity-neo). Not every feature of
@@ -68,19 +67,14 @@ other community projects, and our own changes.
   handling, filled-level clamping, optional mip bias, asynchronous pipeline
   builds, descriptor and heap caching, pager backoff, and retired descriptor
   slot clearing.
-- **The test-5 batch**: 8-shard heap feed, row-band texture detile, the
-  WaitOnAddress fence wait, libdeflate 1.27, and committed arena pages.
 - **The AVG overlay option** in the small performance panel. It is off by
   default and can be enabled in the launcher settings.
-- **The Xeis Port Launcher**: Play and Saves pages, playtime, save previews,
-  settings editor, keybinds, MFG and Streamline installs, and update checks.
-- **Embedded Xeis art**: the symbol, full logo, background and a save-card
-  fallback are inside the EXE. External `logos`, `backgrounds` and `thumbs`
-  files are optional overrides. No game art or trademarked logos are included.
-- **8 GB VRAM and 16 GB RAM tuning**: low kept-mip cache, texture-at cache off,
-  soft mip bias, a 2800 MB stream budget, pager backoff, audio locking,
-  recording priority, and a 60 FPS cap. These are defaults for the test PC,
-  not a promise of the same FPS on every card.
+- **The Xeis Port Launcher (`v0.1.1`)**: Play and Saves pages, playtime, save previews,
+  settings editor, keybinds, MFG and Streamline installs, update checks, `symbol_logo.png`
+  launcher icon, and automatic `full_size_logo.png` icon patching for `bin\larp.exe`.
+- **Setup & tuning helpers**: `configure.cmd` (`bin\configure.ps1` folder picker for `game-dir.txt`),
+  `2b-Optional-Defender-Exclusion-RunAsAdmin.cmd`, and `2c-Optional-High-Performance-GPU-RunAsAdmin.cmd`.
+- **8 GB VRAM and 16 GB RAM tuning**: `stream_budget = default` in the release ZIP (full pool on 12/16+ GB cards; `3000–3300` + `kept_mips_mb = 128` recommended for 8 GB cards), `LARP_F16_RTZ_NATIVE=1`, `LARP_SHARED_TABLES=1`, `LARP_COALESCE_SENDS=1`, and `LARP_FILES_BUFFERED=0` for `16 GB` RAM systems.
 
 ## Run
 
@@ -104,20 +98,30 @@ in-window and taskbar icon uses the same image, even if the art folder is
 missing. The launcher can also apply the Xeis mark to `bin\larp.exe` on the
 first start; it keeps a backup beside the game executable.
 
+## Measured performance (8 GB VRAM + 16 GB RAM)
+
+Measured from `play.log` on **8 GB VRAM**, **AMD Ryzen 7 5800X**, **16 GB RAM**, 1080p, DLSS Balanced, Xbox Series S profile, FG off (frame-weighted gameplay windows):
+
+| Build | Avg FPS | Median FPS | 1% Low (mean window p99) | Avg CPU `preparing` | Peak VRAM | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Baseline (`8a6d0535`, `diag`, `--stream-budget 2800`)** | `16.71 FPS` | `18.80 FPS` (`53.2 ms`) | `9.40 FPS` (`106.4 ms`) | `18.3 ms` | `8,223 / 7,070 MB` (`1,505 MB` shared spill) | `2.4M` refused loads/min, late `2.36 s` hitch |
+| **`fatlto` + `#5408`/`#5409`/`#5402`/`#5400`/`#5404`/`#5399`/`#5104` + `#3765` + `#2581`** | `24.40 FPS` | `25.38 FPS` (`39.4 ms`) | `17.27 FPS` (`57.9 ms`) | `11.7 ms` | `6,444 / 7,080 MB` | City + highway explosions, `0` errors, `0` stalls |
+| **`v0.1.1` (`b2e58701`, + `#3900` + `#2253` + `#4911` + `#5403` + `#1432` + `#392` + `kept_mips_mb=128`)** | **24.99 FPS** | **26.88 FPS** (`37.2 ms`) | **17.81 FPS** (`56.2 ms`) | — | **6,117 / 7,001 MB** (`791 MB` free in heaps) | Best minute `29.5 FPS` (`sessionwatch`) |
+
+- **8 GB VRAM tip:** use `stream_budget = 3000`–`3300` and `kept_mips_mb = 128` to avoid both `2418 MB` auto-cap blurriness and `~6.9 GB` WDDM paging cliffs.
+- **16 GB RAM tip:** total system commit can reach `30–32 GB` (`~18.7 GB` from `larp` + background apps). Close heavy background apps and keep Windows pagefile system-managed.
+- **12 GB / 16 GB+ VRAM cards:** keep `stream_budget = default` in `options.ini` for full `3977` / `6236 MB` streaming pools; all CPU prep, heap pooling, and shader wins apply directly.
+
 ## Known issues
 
-- **The test-5 batch has a worse frame-time tail than the #5145 build.** In the
-  city test it was 20.96 average, 20.90 median, 82.0 ms p99 and 11.3 FPS in the
-  slowest 1%, against 21.4 / 21.0 / 68.9 ms / 12.2 FPS for #5145. Bisect #3635,
-  #4477 and the arena change before calling it stable.
+- **`v0.1.1` is an experimental testing build.** Report issues on this repo, not upstream LarpCity.
 - **Water reflections are still grainy.** The 4x4 tile bug is fixed, but the
   title's low sample count and reflection buffer remain.
 - **The first combat scene can hitch.** Combat pipelines are built on first use.
-  A relaunch after the pipeline counter reaches 100% is smoother.
+  Run `prewarm.cmd` or relaunch after the pipeline counter reaches 100%.
 - **MFG is experimental.** It needs an RTX card and a compatible setup. Some
   scenes can ghost or hitch.
-- **This package is for NVIDIA cards on Windows.** It is tuned and tested on
-  an RTX 3060 Ti with 8 GB VRAM and 16 GB system RAM.
+- **16 GB RAM systems can hit high pagefile commit** if browsers/heavy apps run alongside the game.
 - **No game art is included.** Save cards show the embedded Xeis fallback.
   Put your own `thumbs` images beside the launcher to use mission-specific
   pictures. Do not redistribute images you do not own.

@@ -1,6 +1,6 @@
 [package]
 name = "xeis-port-launcher"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Xeis Port Launcher - a light launcher for the LARP test package"
 license = "GPL-3.0-or-later"
