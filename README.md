@@ -1,8 +1,8 @@
 # Larp-Xies — Xeis Port
 
 A community Windows build of [LarpCity](https://github.com/larpcity/larp)
-(`larp`), a compatibility layer that runs an Xbox Series title on Windows from
-files the user supplies.
+(`larp`) for NVIDIA cards, a compatibility layer that runs an Xbox Series title
+on Windows from files the user supplies.
 
 This is **not** an official LarpCity release. It is not affiliated with or
 endorsed by the game's developer or publisher.
@@ -46,6 +46,10 @@ mix of upstream fixes, ported work from open pull requests, and our own changes.
 - **Embedded Xeis art**: the symbol, full logo, background and a save-card
   fallback are inside the EXE. External `logos`, `backgrounds` and `thumbs`
   files are optional overrides. No game art or trademarked logos are included.
+- **8 GB VRAM and 16 GB RAM tuning**: low kept-mip cache, texture-at cache off,
+  soft mip bias, a 2800 MB stream budget, pager backoff, audio locking,
+  recording priority, and a 60 FPS cap. These are defaults for the test PC,
+  not a promise of the same FPS on every card.
 
 ## Run
 
@@ -75,15 +79,14 @@ first start; it keeps a backup beside the game executable.
   city test it was 20.96 average, 20.90 median, 82.0 ms p99 and 11.3 FPS in the
   slowest 1%, against 21.4 / 21.0 / 68.9 ms / 12.2 FPS for #5145. Bisect #3635,
   #4477 and the arena change before calling it stable.
-- **PGO is not in this build.** The PGO trial was reverted.
 - **Water reflections are still grainy.** The 4x4 tile bug is fixed, but the
   title's low sample count and reflection buffer remain.
 - **The first combat scene can hitch.** Combat pipelines are built on first use.
   A relaunch after the pipeline counter reaches 100% is smoother.
 - **MFG is experimental.** It needs an RTX card and a compatible setup. Some
   scenes can ghost or hitch.
-- **AMD and Linux are not tested for this package.** The public ZIP is for
-  Windows.
+- **This package is for NVIDIA cards on Windows.** It is tuned and tested on
+  an RTX 3060 Ti with 8 GB VRAM and 16 GB system RAM.
 - **No game art is included.** Save cards show the embedded Xeis fallback.
   Put your own `thumbs` images beside the launcher to use mission-specific
   pictures. Do not redistribute images you do not own.
@@ -123,7 +126,7 @@ The runtime needs `D3D12\`, `dlss\`, `fsr\`, `streamline\`, `mfg-unlocker\`,
   Their patches are not part of this build unless named above.
 - **MFG Unlocker** by dashdogy — the external DLL that enables the DLSS Frame
   Generation route. It is installed by the launcher, not committed here.
-- **NVIDIA DLSS / Streamline** and **AMD FidelityFX** runtime files are included
+- **NVIDIA DLSS / Streamline** and **FidelityFX** runtime files are included
   in the FULL package under their own licenses.
 
 Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).
