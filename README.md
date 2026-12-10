@@ -10,8 +10,9 @@ copy of the game. It is not affiliated with or endorsed by the game's
 developer or publisher.
 
 - Branch: `play-boost`, based on the 16 stability picks (`stability-picks`).
-- Local test exe: `bin\larp.exe`, 17,568,256 bytes,
-  sha256 `35a153d7c2b94006aa5a9dceafd6b354c36b235e7994f5171c01689bdc8c2fbd`.
+- Local test exe: `bin\larp.exe`, 17,570,304 bytes,
+  sha256 `031c0c0bf354400e98826959ce77c3d6f6dd25f4148fcefef80c3cc150933ba6`.
+  The hash changes with each test build.
 - License: GPL-3.0-or-later. See [LICENSE](LICENSE) and the credits below.
 
 ---
@@ -82,6 +83,9 @@ counter to reach 100%, play once, then relaunch before you judge the build.
 - #3251: rounded reciprocals, so SSR reflections stop resolving in 4x4 squares
   on water, boats and glass. Also in the 16 picks: #3844 (draw-table rebuild)
   and the other stability fixes.
+- #5145: retired staging descriptor slots are cleared before reuse.
+- #3746: the pager refusal backoff was already in the 16 picks; this build
+  keeps it.
 - Water tile shader replacement: each tile takes its list slot on its own.
 - The MFG Unlocker DLL is found in `bin\mfg-unlocker` as well as `bin\mfg`.
 
