@@ -1,8 +1,12 @@
 # Larp-Xies — Xeis Port
 
-A community Windows build of [LarpCity](https://github.com/larpcity/larp)
+A community Windows **fork of [LarpCity](https://github.com/larpcity/larp)**
 (`larp`) for NVIDIA cards, a compatibility layer that runs an Xbox Series title
 on Windows from files the user supplies.
+
+This port starts from LarpCity and combines selected LarpCity pull requests,
+work adapted from other community Larp projects, and our own Xeis Port launcher
+and package changes. The base and the selected sources are listed below.
 
 This is **not** an official LarpCity release. It is not affiliated with or
 endorsed by the game's developer or publisher.
@@ -38,8 +42,23 @@ The release note gives the SHA-256 of the ZIP and of `bin/larp.exe`.
 
 ## What this build includes
 
-This is a combined build. It does not match one upstream release. It contains a
-mix of upstream fixes, ported work from open pull requests, and our own changes.
+This is a combined community build. It does not match one upstream release. It
+contains a mix of upstream fixes, selected pull requests, work adapted from
+other community projects, and our own changes.
+
+- **Base:** LarpCity [v1.3.1-rc.3](https://github.com/larpcity/larp/releases/tag/v1.3.1-rc.3)
+  at commit `e142346`.
+- **Selected pull requests on this branch:**
+  [#5362](https://github.com/larpcity/larp/pull/5362) (warm-start blob index),
+  [#5346](https://github.com/larpcity/larp/pull/5346) (old driver cache cleanup)
+  and [#5382](https://github.com/larpcity/larp/pull/5382) (keyboard state from
+  window events). Earlier selected work from LarpCity includes `#4477`, `#5145`,
+  `#4178`, `#3758`, `#3883`, `#3635` and `#3859`.
+- **Community project sources:** [VODKA v0.4.15](https://github.com/skuza-oss/vodka/releases/tag/v0.4.15),
+  [GimzzyLarp V4.5.1](https://git.gtahub.st/gimzzy/GimzzyLarp) and
+  [LarpCity Neo](https://github.com/larpcity/larpcity-neo). Not every feature of
+  those projects is included. The exact credit is in **Credits and license**
+  below.
 
 - **Stability and correctness work** from the 16-pick batch, including the
   Streamline camera fix, shader validation guards, DirectStorage and UI guards,
@@ -134,8 +153,14 @@ The runtime needs `D3D12\`, `dlss\`, `fsr\`, `streamline\`, `mfg-unlocker\`,
   used by LarpCity. GPL-3.0-or-later.
 - **DILIH** — the cull-first watch that `LARP_CULL_FIRST` is ported from.
   GPL-3.0.
-- **VODKA** and **GimzzyLarp** — community forks we read and compare against.
-  Their patches are not part of this build unless named above.
+- **[VODKA](https://github.com/skuza-oss/vodka)** v0.4.15 — source of CPU,
+  texture and upscaler ideas. Selected ports are named in this README.
+  GPL-3.0-or-later.
+- **[GimzzyLarp](https://git.gtahub.st/gimzzy/GimzzyLarp)** V4.5.1 — reference
+  for shadow and shader work. Not every change is included. GPL-3.0-or-later.
+- **[LarpCity Neo](https://github.com/larpcity/larpcity-neo)** — experimental C++
+  edition. Used as an architecture and feature reference only. No Neo code is
+  in this build.
 - **MFG Unlocker** by dashdogy — the external DLL that enables the DLSS Frame
   Generation route. It is installed by the launcher, not committed here.
 - **NVIDIA DLSS / Streamline** and **FidelityFX** runtime files are included
