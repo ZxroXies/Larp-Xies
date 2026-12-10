@@ -71,8 +71,11 @@ fn mfg_candidates() -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             dirs.push(bin_dir.join("mfg"));
+            // The test package and Darner's layout keep it in mfg-unlocker.
+            dirs.push(bin_dir.join("mfg-unlocker"));
             if let Some(root) = bin_dir.parent() {
                 dirs.push(root.join("mfg"));
+                dirs.push(root.join("mfg-unlocker"));
             }
             bin_winmm = Some(bin_dir.join("winmm.dll"));
         }
@@ -768,6 +771,22 @@ mod fg_choice_tests {
         assert!(!should_use_builtin_unlocker(false, true, Arch::Ada));
         assert!(!should_use_builtin_unlocker(false, true, Arch::Blackwell));
         assert!(!should_use_builtin_unlocker(true, false, Arch::Ada));
+    }
+
+    #[test]
+    fn mfg_candidates_looks_in_mfg_unlocker_beside_exe() {
+        if std::env::var_os("LARP_MFG_UNLOCKER_DLL").is_some_and(|v| !v.is_empty()) {
+            return;
+        }
+        let cands = mfg_candidates();
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(bin_dir) = exe.parent()
+        {
+            assert!(
+                cands.contains(&bin_dir.join("mfg-unlocker").join("MFGUnlocker.dll")),
+                "{cands:?}"
+            );
+        }
     }
 
     #[test]
