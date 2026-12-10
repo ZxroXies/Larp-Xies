@@ -898,7 +898,7 @@ pub(crate) fn taken_in(from: usize, to: usize) -> Vec<(usize, usize)> {
         return Vec::new();
     }
     let owned = owned_map();
-    let mut out: Vec<(usize, usize)> = meeting(&owned, from, to)
+    let mut out: Vec<(usize, usize)> = meeting(&owned.map, from, to)
         .filter(|r| r.2 == Owner::Taken)
         .map(|(s, e, _)| (s.max(from), e.min(to)))
         .collect();
@@ -957,7 +957,7 @@ pub(crate) fn clamp_outside_taken(address: usize, end: usize, start: usize, len:
     if !ANY_TAKEN.load(Relaxed) || address >= end {
         return None;
     }
-    clamp_in_map(&owned_map(), address, end, start, len)
+    clamp_in_map(&owned_map().map, address, end, start, len)
 }
 
 /// The starts of the taken buffers sharing a byte with `[at, at + len)`.
