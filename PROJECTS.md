@@ -1,0 +1,102 @@
+# Projects and sources we use
+
+Last checked: 2026-12-10. Keep this file current when a source changes.
+
+## 1. LARP (our main source)
+
+- Upstream: https://github.com/larpcity/larp
+- Our fork: https://github.com/ZxroXies/Larp-Xies
+- Local repo: this folder; branch `play-boost`, based on `stability-picks` (`600197d5`).
+- Rules: `AGENTS.md` in this repo. One change at a time, measured evidence for
+  performance work, no new `LARP_*` switch without a plan to promote or remove it,
+  no game files or binaries in commits.
+- Where changes come from: merged PRs, open PRs, review comments, and issues.
+  Check `gh pr list -R larpcity/larp --state open`.
+- Current test build: `target/test-series-s/bin/larp.exe`,
+  17,568,256 bytes, sha256 `35a153d7c2b94006...`.
+- Rollbacks: `bin/larp.exe.pre-2673` (before #2673) and
+  `bin/larp.exe.stability-picks` (the 16 picks).
+- Test setup: RTX 3060 Ti 8 GB, Ryzen 7 5800X, 16 GB RAM, 1080p,
+  DLSS Balanced, FG off for measurements, `stream_budget = 2800`.
+- Logs: `%LOCALAPPDATA%\larp\nuxi-test\logs\play.log` and `prewarm.log`.
+- Do not edit `C:\Users\Gaming\Downloads\foxhound-windows-x64\Larp` or
+  `E:\Game\GTA_VI`.
+
+### Ported and in the test build
+
+#3758, #3883, cull-first, mip bias `auto-soft`, #764 filled levels,
+#2673 async pipelines (one-frame default; `LARP_ASYNC_PIPELINES=1` is opt-in),
+#3251 rounded reciprocals (SSR 4x4 squares), water tile shader replacement.
+
+### Merged upstream, not yet in our branch
+
+- `#5145` descriptor: clear retired staging slots before reuse, +96/-3, 3 files.
+- `#4477` hooks: replace title fence spin with WaitOnAddress, +216/-3, 8 files
+  (hand port; conflicts in `apps/larp/src/hooks.rs`).
+- `#4414` warn when the launch stream budget starves streaming, +64/-2
+  (diagnostic only).
+
+### Open, not merged (use with care)
+
+- `#4448` release the mip lock before reading upload memory, +54/-22, draft.
+- `#3746` pager: wake-on-free backoff for refusal spin, +768/-19.
+- `#3859` heap feed: 8 shards, bytes copied outside the lock, +718/-31.
+- `#3635` split large detiles into row bands, +369/-23.
+- `#4648` Intel CLZERO patch, +766/-1 (Intel only; not for this PC).
+
+### Skip or do not merge
+
+- VODKA `#3145` shader optimizer: 11k-line shader rewrite, high risk.
+- VODKA `sendprep`/`placeline`: conflicts with our newer heap and submission code.
+- `#4097` full `pager.rs`: superseded by `ca23bff7`; the full file was reverted.
+- `#3291`, `#4969`, `#3772`, `#3062`: startup or Linux/5090 work, no gain here.
+
+## 2. VODKA
+
+- https://github.com/skuza-oss/vodka
+- Active Windows D3D12 layer, 363 stars, v0.4.14 (`b957aa72`, 2026-12-09).
+- It ports open LARP performance PRs rather than writing its own:
+  `bcda79bd` = #3859 heap feed, #3746 pager backoff, #4648 CLZERO, #3635 detile.
+- `682324b9` = Bandaid Tier 1 CPU pack: libdeflate, libopus, XMA VLC,
+  arena keep. Adds vendored `third-party/libdeflate-1.27` and new crates.
+- Also has DLAA/native and Ultra Quality modes, CPU overlay, ultrawide.
+- Use it as a **source of patches to read**, not as a build to copy. Its ports are
+  not merged in larp and are not measured on this PC.
+- Check its commits for links to the original larp PR before porting anything.
+
+## 3. GimzzyLarp
+
+- https://git.gtahub.st/gimzzy/GimzzyLarp
+- GPL-3.0-or-later, 14 commits, V4.5.1 (`489c750`, 2026-12-10), 20 MiB.
+- Based on larp/CNF. No game files. Tested by its author on an RTX 4070 Ti Super.
+- What it adds that we do not have:
+  - `19391e0` shadow patch: WaveWide for
+    `CS_RTConstantCostShadowsTileClassificationNormalCones`, stall guards for the
+    tiled shadow programs, replacement shader fixes. Taken from
+    `gamingwithhomie/larp#521` (still an open draft, +398/-210, 15 files).
+  - `c2df55f` `LARP_WARM=auto` and `524beed` quick-start stamp: a new env var.
+  - UI extras: F10 background picture, texture cache cap, key rebinding.
+- Already in our build: #3251 rounded reciprocals and #3844 draw-table rebuild
+  (V4.5.1 lists both).
+- Do not take: `LARP_WARM` (new env var, AGENTS non-goal), UI-only work.
+- The "25 FPS" claims are from an RTX 5060 Ti 16 GB at 1440p with RT on, not
+  this PC. Treat them as claims, not evidence.
+
+## 4. Other pieces
+
+- MFG Unlocker: external `MFGUnlocker.dll`; DLSS Frame Generation route on
+  RTX 20/30. Loaded from `bin\mfg-unlocker`.
+- Streamline: `bin\streamline`; required by `series-s-mfg.cmd`.
+- DILIH: source of cull-first (`LARP_CULL_FIRST`).
+- Darner: source of mouse/keyboard on some forks.
+- CNF and VIctory: upstream bases for other forks.
+- BuildWatch / GTA Hub: public score claims only; never use as proof.
+
+## 5. How we decide
+
+1. Reproduce the problem in our log, with numbers.
+2. Pick one change, port it, run `cargo test -p larp-gpu`.
+3. Test in game, one change at a time, with the same scene.
+4. Keep it only if the 1% low or the frame time improves, or the visual bug is
+   gone. Otherwise revert.
+5. Never mix a code change with a settings change in the same test run.
