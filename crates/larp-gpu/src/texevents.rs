@@ -1296,7 +1296,7 @@ fn filled_read(late: &Late, before: u32) {
     if shown_from_levels(held, before, end) == shown_from_levels(held, now, end) {
         return;
     }
-    let slots = slots_showing(late.address);
+    let slots = slots_showing_batch(&[late.address]);
     crate::descriptor::stage::left(late.address, late.address + 1);
     FILLED[1].fetch_add(slots.len() as u64, Relaxed);
     with_queue(|q| q.remakes.extend(slots));
