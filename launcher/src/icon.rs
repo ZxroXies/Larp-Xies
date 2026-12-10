@@ -9,7 +9,7 @@ const RT_GROUP_ICON: u16 = 14;
 const ICON_LANGUAGE: u16 = 1033;
 const ICON_SIZE: u32 = 256;
 const ICON_ID: u16 = 1;
-const EMBEDDED_LOGO: &[u8] = include_bytes!("../assets/xeis.png");
+const EMBEDDED_LOGO: &[u8] = include_bytes!("../assets/xeis-full.png");
 
 pub fn ensure_for_build(paths: &Paths) -> Result<Option<String>, String> {
     let exe = paths.test_dir.join("bin/larp.exe");
@@ -17,7 +17,7 @@ pub fn ensure_for_build(paths: &Paths) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let logo_path = (!paths.assets_dir.as_os_str().is_empty())
-        .then(|| paths.assets_dir.join("logos/symbol_logo.png"))
+        .then(|| paths.assets_dir.join("logos/full_size_logo.png"))
         .filter(|path| path.is_file());
     let logo = match logo_path {
         Some(path) => std::fs::read(&path)
