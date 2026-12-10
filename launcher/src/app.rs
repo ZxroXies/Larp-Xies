@@ -83,6 +83,7 @@ pub struct LauncherApp {
     saves_error: Option<String>,
     saves_dirty: bool,
     save_thumbs: HashMap<PathBuf, Option<egui::TextureHandle>>,
+    save_fallback: Option<egui::TextureHandle>,
 }
 
 impl LauncherApp {
@@ -115,6 +116,7 @@ impl LauncherApp {
             let (saves, error) = saves::scan(&paths.saves_dir(), &paths.thumbs_dir());
             (saves, error)
         };
+        let save_fallback = theme::embedded_save_texture(&cc.egui_ctx);
         let mut app = Self {
             settings: IniDoc::default(),
             menu: IniDoc::default(),
@@ -155,6 +157,7 @@ impl LauncherApp {
             saves_error,
             saves_dirty: false,
             save_thumbs: HashMap::new(),
+            save_fallback,
             cfg,
             paths,
         };
@@ -1362,7 +1365,7 @@ impl LauncherApp {
                         .color(theme::muted()),
                 );
             });
-            save_card(ui, ctx, auto, &mut thumbs, true);
+            save_card(ui, ctx, auto, &mut thumbs, &self.save_fallback, true);
             ui.add_space(14.0);
         }
 
@@ -1398,7 +1401,7 @@ impl LauncherApp {
             while let Some(row) = rows.next() {
                 ui.columns(columns, |cols| {
                     for (index, save) in row.iter().enumerate() {
-                        save_card(&mut cols[index], ctx, save, &mut thumbs, false);
+                        save_card(&mut cols[index], ctx, save, &mut thumbs, &self.save_fallback, false);
                     }
                 });
                 if rows.len() > 0 {
@@ -2355,6 +2358,7 @@ fn save_card(
     ctx: &egui::Context,
     save: &SaveInfo,
     thumbs: &mut HashMap<PathBuf, Option<egui::TextureHandle>>,
+    fallback: &Option<egui::TextureHandle>,
     featured: bool,
 ) {
     let mut frame = theme::card();
@@ -2369,14 +2373,14 @@ fn save_card(
             let preview_width = (ui.available_width() * 0.4).clamp(210.0, 280.0);
             let preview_height = preview_width * 9.0 / 16.0;
             ui.horizontal_top(|ui| {
-                save_preview(ui, ctx, save, thumbs, preview_width, preview_height);
+                save_preview(ui, ctx, save, thumbs, fallback, preview_width, preview_height);
                 ui.add_space(12.0);
                 ui.vertical(|ui| save_info(ui, save, true));
             });
         } else {
             let preview_width = ui.available_width();
             let preview_height = (preview_width * 0.42).clamp(96.0, 124.0);
-            save_preview(ui, ctx, save, thumbs, preview_width, preview_height);
+            save_preview(ui, ctx, save, thumbs, fallback, preview_width, preview_height);
             ui.add_space(8.0);
             save_info(ui, save, false);
         }
@@ -2388,6 +2392,7 @@ fn save_preview(
     ctx: &egui::Context,
     save: &SaveInfo,
     thumbs: &mut HashMap<PathBuf, Option<egui::TextureHandle>>,
+    fallback: &Option<egui::TextureHandle>,
     width: f32,
     height: f32,
 ) {
@@ -2403,7 +2408,7 @@ fn save_preview(
         .thumb
         .as_ref()
         .and_then(|path| save_texture(ctx, path, thumbs));
-    if let Some(texture) = texture {
+    if let Some(texture) = texture.as_ref().or(fallback.as_ref()) {
         let uv = cover_uv(texture.size_vec2(), rect.size());
         painter.image(texture.id(), rect, uv, Color32::WHITE);
     } else {

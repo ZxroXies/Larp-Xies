@@ -17,11 +17,18 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
     let icon_path = icon.display().to_string().replace('\\', "\\\\");
+    let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+    let mut parts: Vec<u32> = version
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect();
+    parts.resize(4, 0);
+    let numeric = format!("{},{},{},{}", parts[0], parts[1], parts[2], parts[3]);
     let resource = format!(
         "1 ICON \"{icon_path}\"\n\
          1 VERSIONINFO\n\
-         FILEVERSION 0,1,0,0\n\
-         PRODUCTVERSION 0,1,0,0\n\
+         FILEVERSION {numeric}\n\
+         PRODUCTVERSION {numeric}\n\
          FILEFLAGSMASK 0x3fL\n\
          FILEFLAGS 0x0L\n\
          FILEOS 0x40004L\n\
@@ -34,12 +41,12 @@ fn main() {
              BEGIN\n\
                VALUE \"CompanyName\", \"Xeis Port contributors\\0\"\n\
                VALUE \"FileDescription\", \"Xeis Port Launcher\\0\"\n\
-               VALUE \"FileVersion\", \"0.1.0\\0\"\n\
+               VALUE \"FileVersion\", \"{version}\\0\"\n\
                VALUE \"InternalName\", \"xeis-port-launcher\\0\"\n\
                VALUE \"LegalCopyright\", \"GPL-3.0-or-later; see LICENSE\\0\"\n\
                VALUE \"OriginalFilename\", \"XeisPortLauncher.exe\\0\"\n\
                VALUE \"ProductName\", \"Xeis Port\\0\"\n\
-               VALUE \"ProductVersion\", \"0.1.0\\0\"\n\
+               VALUE \"ProductVersion\", \"{version}\\0\"\n\
              END\n\
            END\n\
            BLOCK \"VarFileInfo\"\n\

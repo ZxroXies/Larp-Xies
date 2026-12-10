@@ -43,8 +43,9 @@ mix of upstream fixes, ported work from open pull requests, and our own changes.
   default and can be enabled in the launcher settings.
 - **The Xeis Port Launcher**: Play and Saves pages, playtime, save previews,
   settings editor, keybinds, MFG and Streamline installs, and update checks.
-- **Original Xeis art** in the public package. No game art or trademarked logos
-  are included.
+- **Embedded Xeis art**: the symbol, full logo, background and a save-card
+  fallback are inside the EXE. External `logos`, `backgrounds` and `thumbs`
+  files are optional overrides. No game art or trademarked logos are included.
 
 ## Run
 
@@ -83,8 +84,9 @@ first start; it keeps a backup beside the game executable.
   scenes can ghost or hitch.
 - **AMD and Linux are not tested for this package.** The public ZIP is for
   Windows.
-- **No game art is included.** Save cards use your own `thumbs` images if you
-  add them. The launcher ships with original Xeis backgrounds and logos only.
+- **No game art is included.** Save cards show the embedded Xeis fallback.
+  Put your own `thumbs` images beside the launcher to use mission-specific
+  pictures. Do not redistribute images you do not own.
 
 ## Build
 

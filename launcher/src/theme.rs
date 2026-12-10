@@ -103,12 +103,18 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
+const EMBEDDED_LOGO: &[u8] = include_bytes!("../assets/xeis.png");
+const EMBEDDED_FULL_LOGO: &[u8] = include_bytes!("../assets/xeis-full.png");
+const EMBEDDED_BACKGROUND: &[u8] = include_bytes!("../assets/xeis-bg.jpg");
+const EMBEDDED_SAVE: &[u8] = include_bytes!("../assets/xeis-save.png");
+
 pub struct Backgrounds {
     pub logo: Option<TextureHandle>,
     pub full_logo: Option<TextureHandle>,
     paths: Vec<PathBuf>,
     current: Option<TextureHandle>,
     next: Option<TextureHandle>,
+    fallback: Option<TextureHandle>,
     current_idx: usize,
     next_idx: usize,
     last_switch: f64,
@@ -117,34 +123,50 @@ pub struct Backgrounds {
 
 impl Backgrounds {
     pub fn new(ctx: &egui::Context, assets_dir: &Path) -> Self {
-        let logo = load_texture(ctx, &assets_dir.join("logos/symbol_logo.png"), 512, "logo");
-        let full_logo =
-            load_texture(ctx, &assets_dir.join("logos/full_size_logo.png"), 1024, "full-logo");
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(assets_dir.join("backgrounds"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png"))
-            })
-            .collect();
+        let logo = external_texture(ctx, assets_dir, "logos/symbol_logo.png", 512, "logo")
+            .or_else(|| load_texture_bytes(ctx, EMBEDDED_LOGO, 512, "embedded-logo"));
+        let full_logo = external_texture(
+            ctx,
+            assets_dir,
+            "logos/full_size_logo.png",
+            1024,
+            "full-logo",
+        )
+        .or_else(|| load_texture_bytes(ctx, EMBEDDED_FULL_LOGO, 1024, "embedded-full-logo"));
+        let mut paths: Vec<PathBuf> = if assets_dir.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            std::fs::read_dir(assets_dir.join("backgrounds"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png"))
+                })
+                .collect()
+        };
         paths.sort();
 
+        let fallback = load_texture_bytes(ctx, EMBEDDED_BACKGROUND, 1600, "embedded-bg");
         let mut bg = Self {
             logo,
             full_logo,
             paths,
             current: None,
             next: None,
+            fallback,
             current_idx: 0,
             next_idx: 1,
             last_switch: 0.0,
             fade_start: None,
         };
         bg.load_current(ctx);
+        if bg.current.is_none() {
+            bg.current = bg.fallback.clone();
+        }
         bg
     }
 
@@ -182,6 +204,9 @@ impl Backgrounds {
     pub fn update(&mut self, ctx: &egui::Context, now: f64) {
         if self.current.is_none() {
             self.load_current(ctx);
+            if self.current.is_none() {
+                self.current = self.fallback.clone();
+            }
             self.last_switch = now;
         }
         if self.next.is_none() && self.fade_start.is_none() && now - self.last_switch >= 9.0 {
@@ -266,6 +291,23 @@ impl Backgrounds {
     }
 }
 
+fn external_texture(
+    ctx: &egui::Context,
+    assets_dir: &Path,
+    relative: &str,
+    max_width: u32,
+    name: &str,
+) -> Option<TextureHandle> {
+    if assets_dir.as_os_str().is_empty() {
+        return None;
+    }
+    load_texture(ctx, &assets_dir.join(relative), max_width, name)
+}
+
+pub(crate) fn embedded_save_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    load_texture_bytes(ctx, EMBEDDED_SAVE, 900, "embedded-save")
+}
+
 pub(crate) fn load_texture(
     ctx: &egui::Context,
     path: &Path,
@@ -273,6 +315,25 @@ pub(crate) fn load_texture(
     name: &str,
 ) -> Option<TextureHandle> {
     let image = image::open(path).ok()?;
+    texture_from_image(ctx, image, max_width, name)
+}
+
+fn load_texture_bytes(
+    ctx: &egui::Context,
+    bytes: &[u8],
+    max_width: u32,
+    name: &str,
+) -> Option<TextureHandle> {
+    let image = image::load_from_memory(bytes).ok()?;
+    texture_from_image(ctx, image, max_width, name)
+}
+
+fn texture_from_image(
+    ctx: &egui::Context,
+    image: image::DynamicImage,
+    max_width: u32,
+    name: &str,
+) -> Option<TextureHandle> {
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
@@ -300,4 +361,20 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
         mix(a.g(), b.g()),
         mix(a.b(), b.b()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedded_art_decodes() {
+        for bytes in [
+            super::EMBEDDED_LOGO,
+            super::EMBEDDED_FULL_LOGO,
+            super::EMBEDDED_BACKGROUND,
+            super::EMBEDDED_SAVE,
+        ] {
+            let image = image::load_from_memory(bytes).expect("embedded art must be a valid image");
+            assert!(image.width() > 0 && image.height() > 0);
+        }
+    }
 }

@@ -9,18 +9,24 @@ const RT_GROUP_ICON: u16 = 14;
 const ICON_LANGUAGE: u16 = 1033;
 const ICON_SIZE: u32 = 256;
 const ICON_ID: u16 = 1;
+const EMBEDDED_LOGO: &[u8] = include_bytes!("../assets/xeis.png");
 
 pub fn ensure_for_build(paths: &Paths) -> Result<Option<String>, String> {
     let exe = paths.test_dir.join("bin/larp.exe");
     if !exe.is_file() {
         return Ok(None);
     }
-    let logo = paths.assets_dir.join("logos/symbol_logo.png");
-    if !logo.is_file() {
-        return Err("logos/symbol_logo.png was not found".to_owned());
-    }
+    let logo_path = (!paths.assets_dir.as_os_str().is_empty())
+        .then(|| paths.assets_dir.join("logos/symbol_logo.png"))
+        .filter(|path| path.is_file());
+    let logo = match logo_path {
+        Some(path) => std::fs::read(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?,
+        None => EMBEDDED_LOGO.to_vec(),
+    };
+    let logo_hash = format!("{:x}", Sha256::digest(&logo));
     let stamp_path = exe.with_extension("exe.xeis-icon");
-    if stamp_matches(&stamp_path, &exe, &logo) {
+    if stamp_matches(&stamp_path, &exe, &logo_hash) {
         return Ok(None);
     }
 
@@ -31,15 +37,15 @@ pub fn ensure_for_build(paths: &Paths) -> Result<Option<String>, String> {
     }
 
     apply_icon(&exe, &logo)?;
-    let stamp = build_stamp(&exe, &logo);
+    let stamp = build_stamp(&exe, &logo_hash);
     if let Some(stamp) = stamp {
         let _ = std::fs::write(&stamp_path, stamp);
     }
     Ok(Some("Build icon updated for bin/larp.exe.".to_owned()))
 }
 
-fn stamp_matches(stamp_path: &Path, exe: &Path, logo: &Path) -> bool {
-    let Some(expected) = build_stamp(exe, logo) else {
+fn stamp_matches(stamp_path: &Path, exe: &Path, logo_hash: &str) -> bool {
+    let Some(expected) = build_stamp(exe, logo_hash) else {
         return false;
     };
     std::fs::read_to_string(stamp_path)
@@ -47,7 +53,7 @@ fn stamp_matches(stamp_path: &Path, exe: &Path, logo: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn build_stamp(exe: &Path, logo: &Path) -> Option<String> {
+fn build_stamp(exe: &Path, logo_hash: &str) -> Option<String> {
     let metadata = std::fs::metadata(exe).ok()?;
     let modified = metadata
         .modified()
@@ -55,18 +61,11 @@ fn build_stamp(exe: &Path, logo: &Path) -> Option<String> {
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    let hash = sha256_file(logo)?;
-    Some(format!("{hash} {} {}\n", metadata.len(), modified))
+    Some(format!("{logo_hash} {} {}\n", metadata.len(), modified))
 }
 
-fn sha256_file(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let digest = Sha256::digest(bytes);
-    Some(format!("{digest:x}"))
-}
-
-fn icon_payload(logo: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let image = image::open(logo).map_err(|e| format!("cannot read the logo: {e}"))?;
+fn icon_payload(logo: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let image = image::load_from_memory(logo).map_err(|e| format!("cannot read the logo: {e}"))?;
     let resized = image::imageops::resize(
         &image.to_rgba8(),
         ICON_SIZE,
@@ -94,7 +93,7 @@ fn icon_payload(logo: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
 }
 
 #[cfg(windows)]
-fn apply_icon(exe: &Path, logo: &Path) -> Result<(), String> {
+fn apply_icon(exe: &Path, logo: &[u8]) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use winapi::um::winbase::{
         BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW,
@@ -149,6 +148,6 @@ fn apply_icon(exe: &Path, logo: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn apply_icon(_exe: &Path, _logo: &Path) -> Result<(), String> {
+fn apply_icon(_exe: &Path, _logo: &[u8]) -> Result<(), String> {
     Err("icon update is only available on Windows".to_owned())
 }
