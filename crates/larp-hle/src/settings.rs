@@ -108,6 +108,7 @@ impl Opt {
         match pick {
             Some(i) => self.def.choices[i].text.to_owned(),
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
+            None if self.def.key == "scaling_mode" => "title (console default)".to_owned(),
             None => match self.title_in_effect() {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -128,6 +129,10 @@ impl Opt {
                     _ => display_choice(self.def.target, ours),
                 };
                 format!("{default_word} ({ours_label})")
+            }
+            None if self.def.key == "scaling_mode" => {
+                let title_word = larp_core::i18n::text("menu.value.title");
+                format!("{title_word} ({})", larp_core::i18n::text("menu.value.console_default"))
             }
             None => {
                 let title_word = larp_core::i18n::text("menu.value.title");
@@ -1310,11 +1315,13 @@ mod tests {
     };
 
     #[test]
-    fn the_render_scale_left_to_the_title_reads_as_its_two_thirds() {
+    fn the_render_scale_left_to_the_title_reads_as_the_console_default() {
         let scale = SETTINGS.iter().find(|s| s.key == "scaling_mode").expect("render scale setting exists");
-        // The title's block holds 1/1, but its own upscaler renders at 2/3.
+        // The title's block holds 1/1, but its own upscaler renders at 2/3,
+        // and on Series X resolves at 2/3 too: not the same as picking 2/3.
         let opt = Opt { def: scale, wanted: None, running: None, queued: None, title: Some(0.0), env: None };
-        assert_eq!(opt.text(None), "title (2/3)");
+        assert_eq!(opt.text(None), "title (console default)");
+        assert_eq!(opt.title_in_effect(), scale.choices.iter().find(|c| c.text == "2/3").map(|c| c.value));
         let other = SETTINGS.iter().find(|s| s.key == "taa").expect("taa setting exists");
         let opt = Opt { def: other, wanted: None, running: None, queued: None, title: Some(2.0), env: None };
         assert_eq!(opt.text(None), "title (2)");
