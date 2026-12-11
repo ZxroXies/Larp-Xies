@@ -391,12 +391,16 @@ struct State {
     /// By each [`REACH`] bytes of the arena its system copy meets (pieces'
     /// system ranges may meet each other's).
     by_system: crate::host::FastMap<usize, Vec<u64>>,
+    /// With [`fast`], in place of `by_system`: the pieces whose system
+    /// copy spans at most [`REACH`] bytes, by (its start, the piece's
+    /// address), with the copy's end.
+    sys_small: BTreeMap<(usize, u64), usize>,
+    /// With [`fast`], the others: by each [`REACH`] bytes of the arena
+    /// their system copy meets, with its start and end.
+    sys_large: crate::host::FastMap<usize, Vec<(usize, usize, u64)>>,
     /// A buffer object's piece.
     by_object: crate::host::FastMap<usize, u64>,
     resting: VecDeque<(u64, Rest)>,
-    /// Copies waiting for the next submission, and their bytes.
-    copies: Vec<crate::host::CopyUp>,
-    bytes: u64,
     upload: Option<Upload>,
     next_id: u64,
     large_made: u64,
@@ -407,12 +411,37 @@ struct State {
 unsafe impl Send for State {}
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
-/// Lock-free mirrors of `State::copies` non-empty and the earliest
-/// `State::resting` submission number so [`take`] skips `STATE` when idle.
+/// Copies waiting for the next submission, and the upload bytes counted
+/// against [`MOST`]: apart from [`STATE`] so that, with
+/// [`LARP_PIECES_TAKE=apart`](take_apart), a submission takes them with no
+/// wait for a making ([`take`]). Taken after [`STATE`] where both are
+/// held.
+static COPIES: Mutex<(Vec<crate::host::CopyUp>, u64)> = Mutex::new((Vec::new(), 0));
+/// Lock-free mirrors of the waiting copies non-empty and the earliest
+/// `State::resting` submission number so [`take`] skips [`STATE`] when idle.
 static HAS_COPIES: AtomicBool = AtomicBool::new(false);
 static NEXT_REST: AtomicU64 = AtomicU64::new(u64::MAX);
 /// Signalled when a submission took what waited.
 static DRAINED: Condvar = Condvar::new();
+
+fn copies() -> std::sync::MutexGuard<'static, (Vec<crate::host::CopyUp>, u64)> {
+    COPIES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `LARP_PIECES_TAKE=apart` (off by default; ported from bandaid): a
+/// submission's [`take`] settles the spaces that rest only if no making
+/// holds [`STATE`] now (the next making settles them), and so never waits
+/// for one.
+fn take_apart() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_PIECES_TAKE").is_ok_and(|v| v.trim() == "apart");
+        if on {
+            tracing::info!("pieces: a submission takes the copies without waiting for a making (LARP_PIECES_TAKE=apart)");
+        }
+        on
+    })
+}
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -443,6 +472,9 @@ impl State {
 
     /// Live pieces whose system range meets `[a, b)`, by address.
     fn meeting(&self, a: usize, b: usize) -> Vec<u64> {
+        if fast() {
+            return self.meeting_fast(a, b);
+        }
         let mut found = Vec::new();
         for part in a / REACH..=(b.max(a + 1) - 1) / REACH {
             let Some(there) = self.by_system.get(&part) else { continue };
@@ -451,6 +483,84 @@ impl State {
         found.sort_unstable();
         found.dedup();
         found
+    }
+
+    /// [`State::meeting`] with [`fast`]: the small pieces from one range of
+    /// the ordered index (a small piece meeting `[a, b)` starts in `(a -
+    /// REACH, b)`), with no lookup of the piece; the large ones as before
+    /// but with their range kept beside the address. The same pieces, by
+    /// address.
+    fn meeting_fast(&self, a: usize, b: usize) -> Vec<u64> {
+        let mut found: Vec<u64> = self
+            .sys_small
+            .range((a.saturating_sub(REACH), 0)..(b, 0))
+            .filter(|&(_, &end)| a < end)
+            .map(|(&(_, address), _)| address)
+            .collect();
+        if !self.sys_large.is_empty() {
+            for part in a / REACH..=(b.max(a + 1) - 1) / REACH {
+                let Some(there) = self.sys_large.get(&part) else { continue };
+                found.extend(there.iter().filter(|&&(s, e, _)| s < b && a < e).map(|&(_, _, address)| address));
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// The piece at `address` with system copy `[system, system + used)`
+    /// is found by its system copy from now on.
+    fn index_system(&mut self, address: u64, system: usize, used: usize) {
+        self.index_system_mode(address, system, used, fast());
+    }
+
+    fn index_system_mode(&mut self, address: u64, system: usize, used: usize, fast: bool) {
+        if fast {
+            let end = system + used.max(1);
+            if end - system <= REACH {
+                self.sys_small.insert((system, address), end);
+            } else {
+                for part in system / REACH..=(end - 1) / REACH {
+                    self.sys_large.entry(part).or_default().push((system, end, address));
+                }
+            }
+            return;
+        }
+        for part in system / REACH..=(system + used.max(1) - 1) / REACH {
+            self.by_system.entry(part).or_default().push(address);
+        }
+    }
+
+    /// [`State::index_system`] undone.
+    fn unindex_system(&mut self, address: u64, system: usize, used: usize) {
+        self.unindex_system_mode(address, system, used, fast());
+    }
+
+    fn unindex_system_mode(&mut self, address: u64, system: usize, used: usize, fast: bool) {
+        if fast {
+            let end = system + used.max(1);
+            if end - system <= REACH {
+                self.sys_small.remove(&(system, address));
+            } else {
+                for part in system / REACH..=(end - 1) / REACH {
+                    if let Some(there) = self.sys_large.get_mut(&part) {
+                        there.retain(|&(_, _, a)| a != address);
+                        if there.is_empty() {
+                            self.sys_large.remove(&part);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        for part in system / REACH..=(system + used.max(1) - 1) / REACH {
+            if let Some(there) = self.by_system.get_mut(&part) {
+                there.retain(|&a| a != address);
+                if there.is_empty() {
+                    self.by_system.remove(&part);
+                }
+            }
+        }
     }
 
     /// What waited for submissions that have now finished is free again.
@@ -580,14 +690,7 @@ impl State {
     fn release(&mut self, address: u64) {
         let Some(p) = self.pieces.remove(&address) else { return };
         crate::descriptor::stage::left(address, address + p.len.max(1));
-        for part in p.system / REACH..=(p.system + p.used.max(1) - 1) / REACH {
-            if let Some(there) = self.by_system.get_mut(&part) {
-                there.retain(|&a| a != address);
-                if there.is_empty() {
-                    self.by_system.remove(&part);
-                }
-            }
-        }
+        self.unindex_system(address, p.system, p.used);
         if self.by_object.get(&p.object) == Some(&address) {
             self.by_object.remove(&p.object);
             LIVE_OBJECTS.write().unwrap_or_else(|e| e.into_inner()).remove(&p.object);
@@ -671,6 +774,19 @@ fn make_upload(want: Want) -> Option<Made> {
 /// made with the new memory, which replaces the current buffer only if that
 /// still lacks room (another cut may have made one meanwhile; the spare is
 /// let go after the lock).
+/// `LARP_PIECES=fast`: constant-cost `pieces` system-range indexing and direct
+/// `safecopy::copy_known` reads from the arena when available.
+pub(crate) fn fast() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_PIECES").is_ok_and(|v| v.trim() == "fast");
+        if on {
+            tracing::info!("pieces: makings and releases cost the same however many pieces are live (LARP_PIECES=fast)");
+        }
+        on
+    })
+}
+
 fn upload(len: u64) -> Option<Cut> {
     let want = {
         let mut g = state();
@@ -885,9 +1001,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
                 bound: false,
             },
         );
-        for part in system / REACH..=(system + len.max(1) - 1) / REACH {
-            s.by_system.entry(part).or_default().push(address);
-        }
+        s.index_system(address, system, len);
         s.by_object.insert(object, address);
         LIVE_OBJECTS.write().unwrap_or_else(|e| e.into_inner()).insert(object, address);
         (address, id)
@@ -954,18 +1068,25 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     };
     // SAFETY: the upload memory cut for these `len` bytes.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len) };
-    if !crate::host::read_title(system as *const u8, into) {
+    // With `fast`, a system copy in the arena (the pager's blocks, committed
+    // while handed out) is read with a plain copy that fails instead of
+    // faulting; a failed one goes through the kernel, as before.
+    let in_place = fast() && crate::pager::in_arena(system, len) && crate::safecopy::copy_known(system as *const u8, into.as_mut_ptr(), len);
+    if !in_place && !crate::host::read_title(system as *const u8, into) {
         add(UNREADABLE, 1);
     }
     let mut g = state();
     let s = g.get_or_insert_with(State::default);
     let Some(to) = s.pieces.get(&address).filter(|p| p.id == id).and_then(|p| Some((s.buffers.get(&p.slot)?.resource.clone(), p.offset)))
     else {
-        s.bytes = s.bytes.saturating_sub(len as u64);
+        drop(g);
+        release_room(len as u64);
         return;
     };
     let (to, offset_in) = to;
-    s.copies.push(crate::host::CopyUp {
+    // (Under the state's lock: a piece released after the look above cannot have its space used again before
+    // this copy is queued.)
+    copies().0.push(crate::host::CopyUp {
         class: crate::host::CopyClass::Pieces,
         to,
         from: buffer,
@@ -979,8 +1100,8 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
 /// Waits, if upload bytes over the bound wait for a submission, until one
 /// took them (at most a second, counted); then counts `len` with them.
 fn wait_for_room(len: u64) {
-    let mut g = state();
-    let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.bytes > 0 && s.bytes + len > MOST);
+    let mut g = copies();
+    let busy = |g: &(Vec<crate::host::CopyUp>, u64)| g.1 > 0 && g.1 + len > MOST;
     if busy(&g) {
         add(WAITS, 1);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -993,30 +1114,38 @@ fn wait_for_room(len: u64) {
             g = DRAINED.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
-    g.get_or_insert_with(State::default).bytes += len;
+    g.1 += len;
 }
 
 fn release_room(len: u64) {
-    if let Some(s) = state().as_mut() {
-        s.bytes = s.bytes.saturating_sub(len);
-    }
+    let mut g = copies();
+    g.1 = g.1.saturating_sub(len);
 }
 
 /// The copies waiting for the submission about to start (`Host::pieces_send`,
 /// ahead of its lists).
 pub(crate) fn take() -> Vec<crate::host::CopyUp> {
-    if !HAS_COPIES.load(Ordering::Acquire)
-        && NEXT_REST.load(Ordering::Acquire) > crate::host::submissions().1
-    {
+    take_with(take_apart())
+}
+
+fn take_with(apart: bool) -> Vec<crate::host::CopyUp> {
+    if !HAS_COPIES.load(Ordering::Acquire) && NEXT_REST.load(Ordering::Acquire) > crate::host::submissions().1 {
         return Vec::new();
     }
-    let mut g = state();
-    let Some(s) = g.as_mut() else { return Vec::new() };
-    let settled_drop = s.settle();
-    let copies = std::mem::take(&mut s.copies);
+    let mut settled_drop = Vec::new();
+    if apart {
+        if let Ok(mut g) = STATE.try_lock()
+            && let Some(s) = g.as_mut()
+        {
+            settled_drop = s.settle();
+        }
+    } else if let Some(s) = state().as_mut() {
+        settled_drop = s.settle();
+    }
+    let mut g = copies();
+    let taken = std::mem::take(&mut g.0);
     HAS_COPIES.store(false, Ordering::Release);
-    let had = s.bytes;
-    s.bytes = 0;
+    let had = std::mem::replace(&mut g.1, 0);
     drop(g);
     if !settled_drop.is_empty() {
         crate::host::reap_now(0, settled_drop);
@@ -1024,7 +1153,7 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
     if had != 0 {
         DRAINED.notify_all();
     }
-    copies
+    taken
 }
 
 /// The title finished writing a vertex copy whose vertex buffer uses `len`
@@ -1350,7 +1479,7 @@ mod at {
     pub(super) const OVER_BYTES: usize = 51;
     pub(super) const ENDED: usize = 52;
     pub(super) const ENDED_NO_PIECE: usize = 53;
-    pub(super) const COPY_WAITS: usize = 54;
+    // 54: the copy queue's waits for tile mappings, which it no longer has.
     pub(super) const RECTS_GONE: usize = 55;
     pub(super) const COUNTS: usize = 56;
 }
@@ -1364,12 +1493,6 @@ fn add(i: usize, n: u64) {
     FRAME[i].fetch_add(n, Relaxed);
     #[cfg(not(feature = "diagnostics"))]
     let _ = (i, n, &FRAME);
-}
-
-/// The copy queue was told to wait for tile mappings of the pieces'
-/// buffers before a submission's copies (`Host::copies_behind_tiles`).
-pub(crate) fn copies_waited() {
-    add(COPY_WAITS, 1);
 }
 
 /// The rectangle expansion found a piece's system copy gone at submission
@@ -1545,7 +1668,7 @@ pub(crate) fn report(frames: f64) {
             s.buffers.values().filter(|b| b.free.is_some()).count(),
             s.buffers.values().filter(|b| b.free.is_none()).count(),
             s.resting.len(),
-            s.bytes,
+            copies().1,
         )
     });
     tracing::debug!(
@@ -1707,7 +1830,7 @@ pub(crate) fn report(frames: f64) {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::FreeRuns;
+    use super::*;
 
     #[test]
     fn free_runs_matches_linear_first_fit_reference() {
@@ -1758,5 +1881,112 @@ mod tests {
             }
             assert_eq!(fast.by_addr, linear);
         }
+    }
+
+    /// With `fast`, [`State::meeting_fast`] over [`State::sys_small`] /
+    /// [`State::sys_large`] finds the same live pieces as the legacy
+    /// per-[`REACH`] lists, including spans over more than one [`REACH`],
+    /// spans crossing a part boundary, and a zero-length copy.
+    #[test]
+    fn fast_meeting_matches_legacy_meeting() {
+        let cases: [(u64, usize, usize); 6] = [
+            (100, REACH - 10, 20),
+            (200, REACH, 5),
+            (300, 2 * REACH + 100, 3 * REACH + 5),
+            (400, 5 * REACH, 0),
+            (500, 0, 1),
+            (600, 8 * REACH + 65_535, REACH + 2),
+        ];
+        let mut legacy = State::default();
+        let mut fast = State::default();
+        for &(address, system, used) in &cases {
+            legacy.index_system_mode(address, system, used, false);
+            fast.index_system_mode(address, system, used, true);
+            // The legacy meeting filters by the pieces themselves.
+            for s in [&mut legacy, &mut fast] {
+                s.pieces.insert(
+                    address,
+                    Piece {
+                        id: 0,
+                        slot: 0,
+                        offset: 0,
+                        len: used.max(1) as u64,
+                        system,
+                        used,
+                        object: 0,
+                        bind: 0,
+                        kind: Kind::Other,
+                        written: false,
+                        span: None,
+                        #[cfg(feature = "diagnostics")]
+                        bound: false,
+                    },
+                );
+            }
+        }
+        let queries: [(usize, usize); 8] = [
+            (0, 1),
+            (REACH - 5, REACH + 5),
+            (REACH, REACH + 1),
+            (3 * REACH, 4 * REACH),
+            (5 * REACH, 5 * REACH + 1),
+            (9 * REACH, 10 * REACH),
+            (8 * REACH + 65_536, 8 * REACH + 65_537),
+            (20 * REACH, 21 * REACH),
+        ];
+        for &(a, b) in &queries {
+            assert_eq!(legacy.meeting(a, b), fast.meeting_fast(a, b), "query [{a}, {b})");
+        }
+        for &(address, system, used) in [&cases[2], &cases[0], &cases[3]] {
+            legacy.unindex_system_mode(address, system, used, false);
+            fast.unindex_system_mode(address, system, used, true);
+            legacy.pieces.remove(&address);
+            fast.pieces.remove(&address);
+        }
+        for &(a, b) in &queries {
+            assert_eq!(legacy.meeting(a, b), fast.meeting_fast(a, b), "after unindex, query [{a}, {b})");
+        }
+    }
+
+    /// `LARP_PIECES_TAKE=apart`: a submission takes the waiting copies
+    /// without the state's lock, so a making holding it does not delay the
+    /// submission; resting spaces it would have settled stay for the next
+    /// making.
+    #[test]
+    fn take_apart_drains_copies_while_state_is_locked() {
+        // Null COM pointers, transmuted: the copy is never submitted or
+        // dereferenced, only counted, and the taken vec is forgotten in
+        // the thread below (their Drop must not run).
+        let to: ID3D12Resource = unsafe { std::mem::transmute(std::ptr::null_mut::<std::ffi::c_void>()) };
+        let from: ID3D12Resource = unsafe { std::mem::transmute(std::ptr::null_mut::<std::ffi::c_void>()) };
+        let sentinel = crate::host::CopyUp {
+            class: crate::host::CopyClass::Pieces,
+            to,
+            from,
+            offset: 0,
+            at: 0,
+            len: 1,
+        };
+        {
+            let mut g = copies();
+            g.0.push(sentinel);
+            g.1 += 1;
+        }
+        HAS_COPIES.store(true, Ordering::Release);
+        let held = state();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let join = std::thread::spawn(move || {
+            let taken = take_with(true);
+            let n = taken.len();
+            // The sentinel's resources are null; do not run their Drop.
+            std::mem::forget(taken);
+            let _ = tx.send(n);
+        });
+        let drained = rx.recv_timeout(std::time::Duration::from_secs(10));
+        drop(held);
+        assert_eq!(drained, Ok(1), "take(apart) must drain copies without waiting for STATE");
+        join.join().expect("take thread");
+        assert!(!HAS_COPIES.load(Ordering::Acquire));
+        assert_eq!(copies().1, 0);
     }
 }

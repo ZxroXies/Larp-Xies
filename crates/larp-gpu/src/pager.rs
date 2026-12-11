@@ -167,26 +167,35 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
 }
 
 /// The pool budget to lower the title's to: the launch's own where it asked
-/// for one, else — on a card whose dedicated memory is under 10 GiB — a
+/// for one, else — on a card whose dedicated memory is under 9 GiB — a
 /// third of the smaller of that and the process's current card budget,
-/// else none (the title's stands). The classification is by the adapter's
-/// physical memory, not the process budget (which moves with other
-/// processes and `--card-budget`): a large card under pressure is not a
-/// small card. The title's budgets are sized for a console's memory and
-/// it asks the system nothing, so on an 8 GB card the unasked-for budget
-/// streams past what the card can hold beside the title's other memory
-/// and the layer's own heaps; a third leaves that memory its room while
-/// staying near the 2500 MB the setup guide recommends there.
+/// held at [`AUTO_FLOOR`] at least, else none (the title's stands).
+/// Using 9 GiB avoids misclassifying 10 GB cards whose reported
+/// `DedicatedVideoMemory` (e.g. ~10053 MiB) sits slightly under 10 GiB.
+///
+/// The third is held at [`AUTO_FLOOR`] at least: on a 6 GB card (a process
+/// budget of about 5.1 GB) it is about 1.7 GB, and the title cannot fit
+/// what it must show in that. It retries the refused loads without end
+/// (50 to 125 million refusals a minute on an RTX 3060 Laptop 6 GB, #3080),
+/// which burns the CPU and leaves roads, faces and lights unloaded.
 /// [`lower_budget`] still only ever lowers.
 fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
     if asked != 0 {
         return asked;
     }
-    if physical == 0 || physical >= (10 << 30) {
+    if physical == 0 || physical >= (9 << 30) {
         return 0;
     }
-    (process_budget.min(physical) / 3) & !0xFFFF
+    let third = (process_budget.min(physical) / 3) & !0xFFFF;
+    if third == 0 {
+        return 0;
+    }
+    third.max(AUTO_FLOOR)
 }
+
+/// The least pool budget [`auto_stream_budget`] lowers the title's to
+/// (a multiple of 64 KiB).
+const AUTO_FLOOR: u64 = 2400 << 20;
 
 /// Maximum allocation size eligible for the small-allocation budget reserve
 /// (`256 KiB`: covers 64 KiB small pages, UI/map tiles, and 213 KiB phone
@@ -1393,7 +1402,23 @@ fn add(i: usize, n: u64) {
 /// [`REFUSED_ROOM`]): counted, and its bytes summed.
 fn refuse(i: usize, bytes: u64) {
     add(i, 1);
+    REFUSED_TOTAL.fetch_add(1, Relaxed);
     add(if i == REFUSED_BUDGET { REFUSED_BUDGET_BYTES } else { REFUSED_ROOM_BYTES }, bytes);
+}
+
+/// Hand-outs refused since the start, for any reason: never reset, so a
+/// reader takes differences (`crate::cardmem`'s streaming pressure).
+static REFUSED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// The streamed pool as the streaming pressure reads it: hand-outs refused
+/// since the start, and the title's pool use and budget in bytes. `None`
+/// before the arena is open (the title's counters are not known yet).
+pub(crate) fn pressure_sample() -> Option<(u64, u64, u64)> {
+    if ARENA[1].load(Relaxed) == 0 {
+        return None;
+    }
+    let (used, budget) = title_use();
+    Some((REFUSED_TOTAL.load(Relaxed), used, budget))
 }
 
 /// The shortest time between two INFO lines of refused hand-outs.
@@ -1638,15 +1663,23 @@ mod tests {
         assert_eq!(auto_stream_budget(2000 * MIB, 8 << 30, 8 << 30), 2000 * MIB);
         assert_eq!(auto_stream_budget(2000 * MIB, 16 << 30, 16 << 30), 2000 * MIB);
         // No ask: a third of the smaller of process budget and the adapter's
-        // physical memory, gated on the physical size being under 10 GiB.
+        // physical memory, gated on the physical size being under 9 GiB.
         assert_eq!(auto_stream_budget(0, 8 << 30, 8 << 30), ((8 << 30) / 3) & !0xFFFF);
-        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), 2 << 30);
+        // A third under the floor is raised to it: a 6 GB card's process
+        // budget (5226 MB) would give 1742 MB, which the title cannot fit
+        // in (#3080); an asked-for budget under it still stands.
+        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), AUTO_FLOOR);
+        assert_eq!(auto_stream_budget(0, 5226 * MIB, 6 << 30), AUTO_FLOOR);
+        assert_eq!(auto_stream_budget(1500 * MIB, 5226 * MIB, 6 << 30), 1500 * MIB);
+        assert_eq!(AUTO_FLOOR & 0xFFFF, 0);
         // A larger adapter whose process budget currently sits below the
         // gate (pressure, or a low --card-budget) is not a small card.
         assert_eq!(auto_stream_budget(0, 8 << 30, 16 << 30), 0);
         assert_eq!(auto_stream_budget(0, 4 << 30, 16 << 30), 0);
-        // At and above the physical gate, and with either figure unknown,
-        // nothing is asked for.
+        // At and above the 9 GiB gate (including 10 GB cards reporting ~10053 MiB)
+        // and with either figure unknown, nothing is asked for.
+        assert_eq!(auto_stream_budget(0, 9 << 30, 9 << 30), 0);
+        assert_eq!(auto_stream_budget(0, 9285 * MIB, 10053 * MIB), 0);
         assert_eq!(auto_stream_budget(0, 10 << 30, 10 << 30), 0);
         assert_eq!(auto_stream_budget(0, 16 << 30, 16 << 30), 0);
         assert_eq!(auto_stream_budget(0, 0, 0), 0);

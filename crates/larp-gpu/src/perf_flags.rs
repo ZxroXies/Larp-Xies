@@ -113,11 +113,7 @@ fn record_priority_mode(value: Option<&str>) -> u8 {
 #[inline]
 pub(crate) fn opt_shared_tables() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = flag_opt_in(std::env::var_os("LARP_SHARED_TABLES").as_deref());
-        tracing::info!(on, "perf: inter-list shared persistent table cache (LARP_SHARED_TABLES)");
-        on
-    })
+    env_bool(&ON, "LARP_SHARED_TABLES", "inter-list shared persistent table cache")
 }
 
 fn flag_opt_in(value: Option<&std::ffi::OsStr>) -> bool {
