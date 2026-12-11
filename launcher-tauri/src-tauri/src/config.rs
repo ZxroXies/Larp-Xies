@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -37,6 +38,14 @@ pub struct Paths {
     pub shader_replace: PathBuf,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SavedPreset {
+    pub id: String,
+    pub name: String,
+    pub values: BTreeMap<String, String>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LaunchOptions {
@@ -71,6 +80,7 @@ pub struct LaunchOptions {
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
     pub use_optiscaler: bool,
+    pub custom_presets: Vec<SavedPreset>,
 }
 
 impl Default for LaunchOptions {
@@ -107,6 +117,7 @@ impl Default for LaunchOptions {
             use_mfg_unlocker: true,
             mfg_unlocker: PathBuf::new(),
             use_optiscaler: false,
+            custom_presets: Vec::new(),
         }
     }
 }

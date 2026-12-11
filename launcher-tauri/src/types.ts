@@ -18,6 +18,12 @@ export interface Paths {
   shaderReplace: string
 }
 
+export interface SavedPreset {
+  id: string
+  name: string
+  values: Values
+}
+
 export interface LaunchOptions {
   console: string
   resolution: string
@@ -50,6 +56,7 @@ export interface LaunchOptions {
   useMfgUnlocker: boolean
   mfgUnlocker: string
   useOptiscaler: boolean
+  customPresets: SavedPreset[]
 }
 
 export interface Theme {

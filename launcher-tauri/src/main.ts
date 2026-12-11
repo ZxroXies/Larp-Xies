@@ -336,9 +336,23 @@ function renderSavesTab(): string {
     </div>`
 }
 
-type GraphicsPresetId = 'performance' | 'super_perf' | 'ultimate_perf' | 'quality_performance' | 'super_quality' | 'vodka' | 'larp' | 'xeisport' | 'custom'
+type BuiltinGraphicsPresetId = 'performance' | 'super_perf' | 'ultimate_perf' | 'quality_performance' | 'super_quality' | 'vodka' | 'larp' | 'xeisport' | 'custom'
+type GraphicsPresetId = BuiltinGraphicsPresetId | `user:${string}`
 
-function specPresetValues(id: Exclude<GraphicsPresetId, 'custom'>): {
+const CUSTOM_PRESET_KEYS = [
+  'upscaler_mode',
+  'crowd_density',
+  'traffic_density',
+  'texture_detail',
+  'motion_blur',
+  'vignette',
+  'film_grain',
+  'lens_flares',
+] as const
+
+let savingCustomPreset = false
+
+function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
   label: string
   summary: string
   values: Record<string, string>
@@ -489,12 +503,34 @@ function detectGraphicsPreset(): GraphicsPresetId {
     const entries = Object.entries(specPresetValues(id).values)
     if (entries.every(([k, v]) => settingValue(k) === v)) return id
   }
+  for (const preset of config.launch.customPresets ?? []) {
+    const entries = Object.entries(preset.values).filter(([k]) =>
+      (CUSTOM_PRESET_KEYS as readonly string[]).includes(k),
+    )
+    if (entries.length > 0 && entries.every(([k, v]) => settingValue(k) === v)) {
+      return `user:${preset.id}`
+    }
+  }
   return 'custom'
 }
 
 function applyGraphicsPreset(id: GraphicsPresetId): void {
   if (id === 'custom') return
-  const preset = specPresetValues(id)
+  savingCustomPreset = false
+  if (id.startsWith('user:')) {
+    const uid = id.slice(5)
+    const found = (config.launch.customPresets ?? []).find(p => p.id === uid)
+    if (!found) return
+    saveTitleSetting('graphics_preset', 'custom')
+    for (const [key, val] of Object.entries(found.values)) {
+      if ((CUSTOM_PRESET_KEYS as readonly string[]).includes(key)) {
+        saveTitleSetting(key, val)
+      }
+    }
+    refreshSettingsViewPreservingFocus()
+    return
+  }
+  const preset = specPresetValues(id as Exclude<BuiltinGraphicsPresetId, 'custom'>)
   for (const [key, val] of Object.entries(preset.values)) {
     saveTitleSetting(key, val)
   }
@@ -503,11 +539,17 @@ function applyGraphicsPreset(id: GraphicsPresetId): void {
 
 function renderGraphicsPresetPicker(showTable: boolean): string {
   const active = detectGraphicsPreset()
+  const userPresets = config.launch.customPresets ?? []
+  const activeUserPreset = active.startsWith('user:')
+    ? userPresets.find(p => `user:${p.id}` === active)
+    : undefined
   const hint =
     active === 'custom'
       ? 'Manual mix of Settings -> Graphics sliders & toggles.'
-      : specPresetValues(active).summary
-  const presetOptions = [
+      : activeUserPreset
+        ? `Saved custom preset "${activeUserPreset.name}".`
+        : specPresetValues(active as Exclude<BuiltinGraphicsPresetId, 'custom'>).summary
+  const presetOptions: [string, string][] = [
     ['performance', 'Performance'],
     ['super_perf', 'Super Perf'],
     ['ultimate_perf', 'Ultimate Perf'],
@@ -516,20 +558,36 @@ function renderGraphicsPresetPicker(showTable: boolean): string {
     ['vodka', 'Vodka'],
     ['larp', 'Larp'],
     ['xeisport', 'XeisPort'],
+    ...userPresets.map(p => [`user:${p.id}`, p.name] as [string, string]),
     ['custom', 'Custom'],
-  ] as const
+  ]
   const buttons = presetOptions
     .map(
       ([id, label]) =>
-        `<button type="button" class="seg-btn" data-gfx-preset="${id}" aria-pressed="${active === id}">${label}</button>`,
+        `<button type="button" class="seg-btn" data-gfx-preset="${esc(id)}" aria-pressed="${active === id}">${esc(label)}</button>`,
     )
     .join('')
   const selectOptions = presetOptions
     .map(
       ([id, label]) =>
-        `<option value="${id}"${active === id ? ' selected' : ''}>${label}</option>`,
+        `<option value="${esc(id)}"${active === id ? ' selected' : ''}>${esc(label)}</option>`,
     )
     .join('')
+
+  const customPresetActions =
+    active === 'custom'
+      ? savingCustomPreset
+        ? `<div class="custom-preset-save-row" style="display:flex;gap:6px;align-items:center;margin-top:6px;">
+             <input type="text" id="custom-preset-name" class="input sm" placeholder="Preset name..." maxlength="28" style="width:140px;padding:4px 8px;font-size:12px;">
+             <button type="button" class="btn sm primary" data-action="confirm-save-custom-preset">Save</button>
+             <button type="button" class="btn sm ghost" data-action="cancel-save-custom-preset">Cancel</button>
+           </div>`
+        : `<button type="button" class="btn sm ghost" data-action="save-custom-preset" style="align-self:flex-start;margin-top:4px;font-size:11px;padding:3px 8px;">Wanna save it for later?</button>`
+      : ''
+
+  const deleteUserPresetBtn = activeUserPreset
+    ? `<button type="button" class="btn sm ghost" data-action="delete-custom-preset" data-preset-id="${esc(activeUserPreset.id)}" title="Delete saved preset" style="font-size:11px;padding:4px 8px;color:var(--danger);">Delete</button>`
+    : ''
 
   if (!showTable) {
     return `
@@ -537,8 +595,10 @@ function renderGraphicsPresetPicker(showTable: boolean): string {
         <div class="quick-copy">
           <span class="quick-label">Graphics preset</span>
           <small class="quick-hint">${esc(hint)}</small>
+          ${customPresetActions}
         </div>
         <div class="quick-pair">
+          ${deleteUserPresetBtn}
           <div class="select-wrap">
             <select class="select-native" data-gfx-preset-select aria-label="Graphics preset">${selectOptions}</select>
             <span class="select-chevron">${icons.chevron}</span>
@@ -553,6 +613,8 @@ function renderGraphicsPresetPicker(showTable: boolean): string {
         <div>
           <div class="setting-label">Graphics Preset</div>
           <p class="setting-desc">${esc(hint)}</p>
+          ${customPresetActions}
+          ${deleteUserPresetBtn}
         </div>
         <div class="segmented segmented-wrap" role="group" aria-label="Graphics preset">${buttons}</div>
       </div>
@@ -4168,6 +4230,48 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'apply-best-preset':
       applyBestPreset()
       break
+    case 'save-custom-preset':
+      savingCustomPreset = true
+      refreshSettingsViewPreservingFocus()
+      el<HTMLInputElement>('custom-preset-name')?.focus()
+      break
+    case 'cancel-save-custom-preset':
+      savingCustomPreset = false
+      refreshSettingsViewPreservingFocus()
+      break
+    case 'confirm-save-custom-preset': {
+      const name = (el<HTMLInputElement>('custom-preset-name')?.value ?? '').trim()
+      if (!name) {
+        setNotice('Enter a name for your custom preset.', true)
+        break
+      }
+      const values: Values = {}
+      for (const key of CUSTOM_PRESET_KEYS) {
+        values[key] = settingValue(key)
+      }
+      config.launch.customPresets = [
+        ...(config.launch.customPresets ?? []).filter(
+          p => p.name.toLowerCase() !== name.toLowerCase(),
+        ),
+        { id: `p_${Date.now()}`, name, values },
+      ]
+      savingCustomPreset = false
+      await saveConfig()
+      refreshSettingsViewPreservingFocus()
+      setNotice(`Saved custom preset "${name}".`)
+      break
+    }
+    case 'delete-custom-preset': {
+      const pid = triggerBtn?.dataset.presetId
+      if (!pid) break
+      config.launch.customPresets = (config.launch.customPresets ?? []).filter(
+        p => p.id !== pid,
+      )
+      await saveConfig()
+      refreshSettingsViewPreservingFocus()
+      setNotice('Deleted custom preset.')
+      break
+    }
     case 'install-dlss-fg': {
       const stack = dlssFgStackState()
       const toInstall = stack.missingIds.length ? stack.missingIds : ['streamline', 'mfg']
@@ -4593,7 +4697,7 @@ function wireEvents(): void {
           await changePath('mfgUnlocker', '')
         } else {
           const defVal = boot.defaultLaunch[key as keyof LaunchOptions]
-          setLaunchOptionValue(key as keyof LaunchOptions, defVal)
+          setLaunchOptionValue(key as keyof LaunchOptions, defVal as string | number | boolean | null)
         }
       } else if (button.dataset.logFilter) {
         logFilter = button.dataset.logFilter as LogFilter
