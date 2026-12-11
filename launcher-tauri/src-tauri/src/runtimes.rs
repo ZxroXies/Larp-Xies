@@ -1,9 +1,7 @@
 use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -17,7 +15,6 @@ use zip::ZipArchive;
 
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_MEMBER: u64 = 192 * 1024 * 1024;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Member {
     name: &'static str,
@@ -526,15 +523,8 @@ fn extract_7z<'a>(
     members: &'a [Member],
 ) -> Result<Staged<'a>> {
     let unpack_dir = tempfile::tempdir_in(parent).context("Creating 7z staging folder")?;
-    let status = Command::new("tar")
-        .arg("-xf")
-        .arg(archive_path)
-        .arg("-C")
-        .arg(unpack_dir.path())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .context("Running Windows tar to extract .7z runtime archive")?;
-    ensure!(status.success(), "Extracting .7z runtime archive failed");
+    sevenz_rust::decompress_file(archive_path, unpack_dir.path())
+        .context("Extracting .7z runtime archive")?;
     members
         .iter()
         .map(|member| {
