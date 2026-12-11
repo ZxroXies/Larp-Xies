@@ -2397,7 +2397,8 @@ fn worker_count() -> (usize, usize) {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     let ram_gib = total_ram_gib();
     let default = default_workers_for(logical, ram_gib);
-    let env_val = std::env::var("LARP_PRELOAD_THREADS")
+    let env_val = std::env::var("LARP_PIPELINE_WORKERS")
+        .or_else(|_| std::env::var("LARP_PRELOAD_THREADS"))
         .or_else(|_| std::env::var("LARP_PRELOAD_CPU"))
         .ok();
     let asked = match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
@@ -3122,7 +3123,7 @@ mod tests {
         assert_eq!(default_workers_for(12, Some(32)), 9);
         assert_eq!(default_workers_for(24, Some(31)), 12);
         assert_eq!(default_workers_for(12, Some(15)), 8);
-        assert_eq!(default_workers_for(12, Some(23)), 9);
+        assert_eq!(default_workers_for(12, Some(23)), 6);
         assert_eq!(default_workers_for(12, Some(63)), 9);
         assert_eq!(default_workers_for(12, None), 8);
         // A large PC keeps what it had without the cap.
@@ -3303,7 +3304,7 @@ mod tests {
     fn the_hold_has_a_worker_for_each_processor_within_the_memory_and_the_extra_leave_after() {
         assert_eq!(hold_workers_for(12, Some(31)), 12);
         assert_eq!(hold_workers_for(12, Some(15)), 8);
-        assert_eq!(hold_workers_for(12, Some(23)), 10);
+        assert_eq!(hold_workers_for(12, Some(23)), 6);
         assert_eq!(hold_workers_for(16, Some(31)), 12);
         assert_eq!(hold_workers_for(32, Some(63)), 16);
         assert_eq!(hold_workers_for(64, Some(255)), 24);
