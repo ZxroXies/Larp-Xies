@@ -107,6 +107,7 @@ Measured from `play.log` on **8 GB VRAM**, **AMD Ryzen 7 5800X**, **16 GB RAM**,
 | **Baseline (`8a6d0535`, `diag`, `--stream-budget 2800`)** | `16.71 FPS` | `18.80 FPS` (`53.2 ms`) | `9.40 FPS` (`106.4 ms`) | `18.3 ms` | `8,223 / 7,070 MB` (`1,505 MB` shared spill) | `2.4M` refused loads/min, late `2.36 s` hitch |
 | **`fatlto` + `#5408`/`#5409`/`#5402`/`#5400`/`#5404`/`#5399`/`#5104` + `#3765` + `#2581`** | `24.40 FPS` | `25.38 FPS` (`39.4 ms`) | `17.27 FPS` (`57.9 ms`) | `11.7 ms` | `6,444 / 7,080 MB` | City + highway explosions, `0` errors, `0` stalls |
 | **`v0.1.1` (`b2e58701`, + `#3900` + `#2253` + `#4911` + `#5403` + `#1432` + `#392` + `kept_mips_mb=128`)** | **24.99 FPS** | **26.88 FPS** (`37.2 ms`) | **17.81 FPS** (`56.2 ms`) | — | **6,117 / 7,001 MB** (`791 MB` free in heaps) | Best minute `29.5 FPS` (`sessionwatch`) |
+| **`v0.1.2` (XeSS 2 FG 2× + `Performance` preset + Vodka/Larp stability & input ports)** | **22.57 FPS** native (**37.03 FPS** FG) | **21.00 FPS** native (**37.60 FPS** FG) | **13.20 FPS** (5s window) | **3.78 ms** | **5,998 / 6,799 MB** (`975 MB` shared) | `50.1 FPS` max FG, `0.0 ms` GPU wait |
 
 - **8 GB VRAM tip:** use `stream_budget = 3000`–`3300` and `kept_mips_mb = 128` to avoid both `2418 MB` auto-cap blurriness and `~6.9 GB` WDDM paging cliffs.
 - **16 GB RAM tip:** total system commit can reach `30–32 GB` (`~18.7 GB` from `larp` + background apps). Close heavy background apps and keep Windows pagefile system-managed.
@@ -114,7 +115,7 @@ Measured from `play.log` on **8 GB VRAM**, **AMD Ryzen 7 5800X**, **16 GB RAM**,
 
 ## Known issues
 
-- **`v0.1.1` is an experimental testing build.** Report issues on this repo, not upstream LarpCity.
+- **`v0.1.2` is the current XeisPort release** (includes `FULL.zip` and `UPDATE.zip`). Report issues on this repo, not upstream LarpCity.
 - **Water reflections are still grainy.** The 4x4 tile bug is fixed, but the
   title's low sample count and reflection buffer remain.
 - **The first combat scene can hitch.** Combat pipelines are built on first use.
