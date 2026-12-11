@@ -5005,10 +5005,18 @@ async function main(): Promise<void> {
     listen<ProcessStatus>('process-status', ({ payload }) => {
       const wasActive = !!process?.active
       process = payload
-      if (process.active && !wasActive) resetLiveMetrics(process.kind)
+      if (process.active && !wasActive) {
+        resetLiveMetrics(process.kind)
+        if (process.kind === 'play' && config?.launch.autoMinimize) {
+          void getCurrentWindow().minimize().catch(() => {})
+        }
+      }
       if (!process.active) {
         stopping = false
         telemetry.startedAt = null
+        if (wasActive && process.kind === 'play' && config?.launch.autoMinimize) {
+          void getCurrentWindow().unminimize().catch(() => {})
+        }
         if (process.failed && process.message) {
           const refined = refineFailureNotice(process.message)
           setNotice(refined.text, true, refined.actions)

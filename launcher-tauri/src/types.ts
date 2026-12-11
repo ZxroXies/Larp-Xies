@@ -34,6 +34,9 @@ export interface LaunchOptions {
   lazyPipelines: boolean
   fastPieces: boolean
   submitAhead: boolean
+  hidePipelineBanner: boolean
+  keptMipsMb: number | null
+  autoMinimize: boolean
   perfOverlay: boolean
   ultrawide: boolean
   allowTearing: boolean

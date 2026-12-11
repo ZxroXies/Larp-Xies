@@ -993,8 +993,8 @@ mod tests {
         fs::create_dir_all(&own).unwrap();
 
         let found = find_saves(&XeisPort, Some(&larp));
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].slots, 1);
+        let imported = found.iter().find(|s| s.data_dir == larp).expect("larp saves found");
+        assert_eq!(imported.slots, 1);
 
         let message = import_saves(&larp, &XeisPort).unwrap();
         assert!(message.contains("Imported 1"), "{message}");

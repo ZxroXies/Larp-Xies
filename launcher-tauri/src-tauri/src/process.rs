@@ -258,6 +258,8 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_OPT_RECORD_PRIORITY",
     "LARP_PIECES",
     "LARP_SUBMIT_AHEAD",
+    "LARP_HIDE_PIPELINE_BANNER",
+    "LARP_KEPT_MIPS_MB",
     "LARP_PERF_OVERLAY",
     "LARP_ULTRAWIDE",
     "LARP_NO_TEARING",
@@ -474,6 +476,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_OPT_RECORD_PRIORITY", "1")
         .env("LARP_PIECES", if launch.fast_pieces { "fast" } else { "default" })
         .env("LARP_SUBMIT_AHEAD", if launch.submit_ahead { "1" } else { "0" })
+        .env("LARP_HIDE_PIPELINE_BANNER", if launch.hide_pipeline_banner { "1" } else { "0" })
         .env(
             "LARP_PERF_OVERLAY",
             if launch.perf_overlay { "1" } else { "0" },
@@ -509,6 +512,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_DSTORAGE_CACHE_GB", cap.to_string());
     }
 
+    if let Some(mb) = launch.kept_mips_mb {
+        child.env("LARP_KEPT_MIPS_MB", mb.to_string());
+    }
     child
         .arg("run")
         .arg(paths.game_dir.join(GAME_EXE))

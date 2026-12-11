@@ -181,6 +181,33 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'hidePipelineBanner',
+    label: 'Hide Compiling Pipelines Banner',
+    description: 'Hides the top-of-screen "Compiling pipelines" progress bar while background compilation continues (LARP_HIDE_PIPELINE_BANNER=1).',
+    control: 'toggle',
+  },
+  {
+    key: 'keptMipsMb',
+    label: 'Texture Retention Cache Budget (MiB)',
+    description: 'Overrides kept unused mip textures in VRAM (LARP_KEPT_MIPS_MB). Leave Auto for spec-based sizing, or raise on 16–32 GB GPUs.',
+    control: 'select',
+    choices: [
+      ['default', 'Auto'],
+      ['0', '0 (Disabled)'],
+      ['128', '128 MiB'],
+      ['256', '256 MiB'],
+      ['512', '512 MiB'],
+      ['1024', '1024 MiB'],
+      ['2048', '2048 MiB'],
+    ],
+  },
+  {
+    key: 'autoMinimize',
+    label: 'Auto-Minimize Launcher While Playing',
+    description: 'Minimizes XeisPortLauncher when the game starts and restores it on exit to reduce WebView2 overhead and ShadowPlay conflicts.',
+    control: 'toggle',
+  },
+  {
     key: 'subrenderWorkers',
     label: 'Subrender Workers',
     description: 'Command recording threads (valid range: 5–8; runtime clamps outside this range).',
@@ -386,6 +413,7 @@ export const graphicsTabFields: string[] = [
   'vsync',
   'frame_rate',
   'texture_detail',
+  'hidePipelineBanner',
   'gamma',
   'perfOverlay',
 ]
@@ -427,6 +455,8 @@ export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir'
 export const advancedEngineFields: string[] = [
   'fastPieces',
   'submitAhead',
+  'autoMinimize',
+  'keptMipsMb',
   'lazyPipelines',
   'subrenderWorkers',
   'mipBias',

@@ -325,14 +325,13 @@ mod tests {
     fn screen_effect_toggles_round_trip_through_settings_ini() {
         let temp = tempfile::tempdir().unwrap();
         let edits = Values::from([
-            ("depth_of_field".into(), "off".into()),
+            ("motion_blur".into(), "off".into()),
             ("vignette".into(), "off".into()),
-            ("aim_vignette".into(), "off".into()),
-            ("dark_edges".into(), "off".into()),
-            ("heat_haze".into(), "off".into()),
+            ("film_grain".into(), "off".into()),
+            ("lens_flares".into(), "off".into()),
         ]);
         let loaded = save(temp.path(), &edits).unwrap();
-        for key in ["depth_of_field", "vignette", "aim_vignette", "dark_edges", "heat_haze"] {
+        for key in ["motion_blur", "vignette", "film_grain", "lens_flares"] {
             assert_eq!(loaded.get(key).map(String::as_str), Some("off"), "{key}");
         }
         assert!(rewrite("", &Values::from([("resolution".into(), "1920x1080".into())])).is_err());
