@@ -69,9 +69,11 @@ fn mfg_asked() -> bool {
 /// `false`, `off`, `no`) keeps this out.
 fn mfg_installed() -> Option<PathBuf> {
     let found = crate::fgtools::found().unlocker.clone();
+    let xess_fg = std::env::var("LARP_XESS_FG")
+        .is_ok_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false"));
     installed_unlocker(
         found,
-        larp_hle::mfg::explicitly_off(),
+        larp_hle::mfg::explicitly_off() || xess_fg,
         larp_hle::mfg::enabled() || std::env::var_os("LARP_MFG_UNLOCKER_DLL").is_some_and(|v| !v.is_empty()),
     )
 }
