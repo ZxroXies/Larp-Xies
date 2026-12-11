@@ -115,7 +115,7 @@ Measured from `play.log` on **8 GB VRAM**, **AMD Ryzen 7 5800X**, **16 GB RAM**,
 
 ## Known issues
 
-- **`v0.1.2` is the current XeisPort release** (includes `FULL.zip` and `UPDATE.zip`). Report issues on this repo, not upstream LarpCity.
+- **`v0.1.3` is the current XeisPort release** (includes `FULL.zip` and `UPDATE.zip`). Report issues on this repo, not upstream LarpCity.
 - **Water reflections are still grainy.** The 4x4 tile bug is fixed, but the
   title's low sample count and reflection buffer remain.
 - **The first combat scene can hitch.** Combat pipelines are built on first use.
