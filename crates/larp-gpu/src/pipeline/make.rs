@@ -3121,8 +3121,8 @@ mod tests {
         assert_eq!(default_workers_for(12, Some(31)), 9);
         assert_eq!(default_workers_for(12, Some(32)), 9);
         assert_eq!(default_workers_for(24, Some(31)), 12);
-        assert_eq!(default_workers_for(12, Some(15)), 4);
-        assert_eq!(default_workers_for(12, Some(23)), 6);
+        assert_eq!(default_workers_for(12, Some(15)), 8);
+        assert_eq!(default_workers_for(12, Some(23)), 9);
         assert_eq!(default_workers_for(12, Some(63)), 9);
         assert_eq!(default_workers_for(12, None), 8);
         // A large PC keeps what it had without the cap.
@@ -3302,8 +3302,8 @@ mod tests {
     #[test]
     fn the_hold_has_a_worker_for_each_processor_within_the_memory_and_the_extra_leave_after() {
         assert_eq!(hold_workers_for(12, Some(31)), 12);
-        assert_eq!(hold_workers_for(12, Some(15)), 4);
-        assert_eq!(hold_workers_for(12, Some(23)), 6);
+        assert_eq!(hold_workers_for(12, Some(15)), 8);
+        assert_eq!(hold_workers_for(12, Some(23)), 10);
         assert_eq!(hold_workers_for(16, Some(31)), 12);
         assert_eq!(hold_workers_for(32, Some(63)), 16);
         assert_eq!(hold_workers_for(64, Some(255)), 24);

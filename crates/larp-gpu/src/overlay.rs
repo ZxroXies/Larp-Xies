@@ -236,6 +236,15 @@ pub(crate) fn hide_corner() {
 /// Shows `panel` in the middle of the top from the next present on, in
 /// place of the one shown there.
 pub(crate) fn show_at_top(panel: Panel) {
+    static HIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let hide = *HIDE.get_or_init(|| {
+        std::env::var("LARP_HIDE_PIPELINE_BANNER")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+    });
+    if hide {
+        take_away(Place::Top);
+        return;
+    }
     put(Place::Top, panel);
 }
 
