@@ -167,9 +167,17 @@ pub fn status() -> String {
 
 /// The calls while the mode is on. A change of what is asked for is given
 /// to the driver first.
+fn with_xefg() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_REFLEX_WITH_XEFG").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// The mode asked for; at least on while Streamline generates frames,
-/// which needs Reflex.
+/// which needs Reflex. Paused while XeSS FG runs its own XeLL pacer.
 fn wanted_now() -> u8 {
+    if crate::xefg::status().is_some() && !with_xefg() {
+        return Mode::Off as u8;
+    }
     let wanted = WANTED.load(Relaxed);
     if wanted == Mode::Off as u8 && crate::slfg::live() && crate::dlssfg::asked_count() != 0 { Mode::On as u8 } else { wanted }
 }

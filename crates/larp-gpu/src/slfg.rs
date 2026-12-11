@@ -187,11 +187,12 @@ pub(crate) fn reflex_ready() -> bool {
     REFLEX_READY.load(Acquire)
 }
 
-/// The back buffers of a swap chain Streamline owns.
+/// The back buffers of a swap chain Streamline owns (default 2, proven to
+/// engage RTX 50 flip metering; override with `LARP_SL_BUFFERS=2..8`).
 pub(crate) fn buffers() -> u32 {
     static N: OnceLock<u32> = OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("LARP_SL_BUFFERS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (2..=8).contains(n)).unwrap_or(4)
+        std::env::var("LARP_SL_BUFFERS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (2..=8).contains(n)).unwrap_or(2)
     })
 }
 
@@ -950,7 +951,7 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
     if tagged { &TAGGED } else { &UNTAGGED }.fetch_add(1, Relaxed);
     if let Some(f) = inputs {
         state.kept.push(f.keep);
-        if state.kept.len() > 4 {
+        if state.kept.len() > 12 {
             state.kept.remove(0);
         }
     }
@@ -974,7 +975,11 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         // SAFETY: a structure to fill, options informing the estimate.
         let code = functions.dlssg_get_state.map_or(-1, |get| unsafe { get(&viewport, &mut s, &options) });
         crate::mfg::try_unlock_loaded_providers();
-        let native_most = if code == 0 { s.num_frames_to_generate_max.clamp(1, 5) } else { 1 };
+        let native_most = if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+            s.num_frames_to_generate_max.clamp(1, 5)
+        } else {
+            1
+        };
         state.native_most = native_most;
         state.most = crate::mfg::effective_max_generated(native_most).clamp(1, 5);
         tracing::info!(most = state.most, native_most, code, "Streamline: DLSS Frame Generation: most frames generated to each on this card");
@@ -1061,6 +1066,19 @@ unsafe extern "C" fn present_error(error: *const i32) {
     once!(warn, hresult = format_args!("{:#x}", code as u32), "Streamline: DLSS Frame Generation: a present failed");
 }
 
+/// Whether Streamline reported DLSS-G VSync support (`is_vsync_support_available`):
+/// 0 unknown, 1 unsupported, 2 supported.
+static VSYNC_SUPPORTED: AtomicU32 = AtomicU32::new(0);
+
+/// Whether Streamline's `slDLSSGGetState` reported `is_vsync_support_available`.
+pub(crate) fn vsync_supported() -> Option<bool> {
+    match VSYNC_SUPPORTED.load(Relaxed) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
 /// After the present: what DLSS-G says it showed.
 pub(crate) fn after_present() {
     if !live() {
@@ -1075,8 +1093,17 @@ pub(crate) fn after_present() {
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
     // SAFETY: a structure to fill, no options.
     let code = unsafe { get_state(&viewport, &mut state, std::ptr::null()) };
-    if code != 0 {
+    if code != abi::RESULT_OK && code != abi::RESULT_WARN_OUT_OF_VRAM {
         return;
+    }
+    let vsync_ok = state.is_vsync_support_available != 0;
+    let encoded = if vsync_ok { 2 } else { 1 };
+    if VSYNC_SUPPORTED.swap(encoded, Relaxed) != encoded {
+        tracing::info!(
+            dlssg_vsync_supported = vsync_ok,
+            vsync_requested = crate::host::vsync_requested(),
+            "Streamline: DLSS-G VSync support reported"
+        );
     }
     FG_PER.store(state.num_frames_actually_presented.max(1), Relaxed);
     let (quiet, say) = quiet_step(QUIET.load(Relaxed), state.num_frames_actually_presented);

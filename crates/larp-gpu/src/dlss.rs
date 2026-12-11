@@ -81,17 +81,18 @@ mod wanted_tests {
         for off in ["off", " OFF ", "0", " 0 "] {
             assert!(!wanted_for(Some(off)), "{off:?}");
         }
-        for on in ["dlss", "fsr", "dittosr", "1", "2", "3", ""] {
+        for on in ["dlss", "fsr", "dittosr", "xess", "1", "2", "3", "4", ""] {
             assert!(wanted_for(Some(on)), "{on:?}");
         }
     }
 }
 
-/// The upscalers: the title's own (TAA2), DLSS, FSR.
+/// The upscalers: the title's own (TAA2), DLSS, FSR, DittoSR, XeSS.
 pub const OWN: u32 = 0;
 pub const DLSS: u32 = 1;
 pub const FSR: u32 = 2;
 pub const DITTO: u32 = 3;
+pub const XESS: u32 = 4;
 /// Asked for: the default ([`ask_upscaler`]).
 const DEFAULT: u32 = u32::MAX;
 
@@ -106,8 +107,8 @@ static TAKEN: AtomicU64 = AtomicU64::new(NOT_TAKEN);
 const NOT_TAKEN: u64 = u64::MAX;
 const UPSCALER_SHIFT: u32 = 32;
 
-/// Why DLSS and FSR, by their number less one, cannot answer in this run.
-static MISSING: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
+/// Why DLSS, FSR, DittoSR and XeSS, by their number less one, cannot answer in this run.
+static MISSING: [OnceLock<String>; 4] = [const { OnceLock::new() }; 4];
 
 /// The title's request for its frame reset (`g_frame_reset_request`, a
 /// byte), as an address; 0 where the reset is not hooked, and what is asked
@@ -132,6 +133,7 @@ fn ready(upscaler: u32) -> bool {
         DLSS => NGX.get().is_some(),
         FSR => crate::fsr::ready(crate::ffx::Library::Amd),
         DITTO => crate::fsr::ready(crate::ffx::Library::Ditto),
+        XESS => crate::xess::ready(),
         _ => true,
     }
 }
@@ -141,6 +143,7 @@ fn name(upscaler: u32) -> &'static str {
         DLSS => "DLSS",
         FSR => "FSR",
         DITTO => "DittoSR",
+        XESS => "XeSS",
         _ => "the title's own",
     }
 }
@@ -224,7 +227,7 @@ pub fn status() -> String {
     }
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
-    if matches!(asked, DLSS | FSR | DITTO) && !ready(asked) {
+    if matches!(asked, DLSS | FSR | DITTO | XESS) && !ready(asked) {
         let why = MISSING[asked as usize - 1]
             .get()
             .map(String::as_str)
@@ -246,6 +249,7 @@ pub fn status() -> String {
                 Some(v) => larp_core::i18n::format("status.fsr_version_answers", &[&v]),
                 None => larp_core::i18n::text("status.fsr_answers").to_owned(),
             }),
+            XESS => said.push(crate::xess::version().map_or("XeSS answers.".to_owned(), |v| format!("XeSS {v} answers."))),
             _ => {}
         },
     }
@@ -1211,6 +1215,8 @@ struct Context {
     refused: Mutex<Option<([u32; 2], [u32; 2], bool)>>,
     /// Made for FSR: the runtime's side ([`crate::fsr`]); none, for DLSS.
     fsr: Option<crate::fsr::Context>,
+    /// Made for XeSS: the runtime's side ([`crate::xess`]).
+    xess: Option<crate::xess::Context>,
 }
 
 /// Since the start: features made and released, the detour's answers that
@@ -1321,16 +1327,20 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         return FFX_UNKNOWN_DESCTYPE;
     }
     let upscaler = match upscaler_of(taken()) {
-        OWN => [DLSS, FSR, DITTO].into_iter().find(|&u| ready(u)).unwrap_or(DLSS),
+        OWN => [DLSS, FSR, DITTO, XESS].into_iter().find(|&u| ready(u)).unwrap_or(DLSS),
         u => u,
     };
-    let (fsr, code) = match upscaler {
+    let (fsr, xess, code) = match upscaler {
         FSR | DITTO => {
             let library = if upscaler == DITTO { crate::ffx::Library::Ditto } else { crate::ffx::Library::Amd };
             let (fsr, code) = crate::fsr::create(library, desc);
-            (Some(fsr), code)
+            (Some(fsr), None, code)
         }
-        _ => (None, FFX_OK),
+        XESS => {
+            let (xess, code) = crate::xess::create(desc);
+            (None, Some(xess), code)
+        }
+        _ => (None, None, FFX_OK),
     };
     let ctx = Context {
         flags: read(desc, 0x10),
@@ -1340,6 +1350,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         dispatches: AtomicU64::new(0),
         refused: Mutex::new(None),
         fsr,
+        xess,
     };
     tracing::info!(
         upscaler = name(upscaler),
@@ -1717,6 +1728,47 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     );
     if let Some(fsr) = &ctx.fsr {
         return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+    }
+    if let Some(xess) = &ctx.xess {
+        let mut out_code = FFX_ERROR;
+        let (title_depth, title_vectors) = (depth, vectors);
+        crate::list::with_state(title_list, |list, state| {
+            let asked = crate::xess::Dispatch {
+                color,
+                depth,
+                vectors,
+                exposure,
+                output: out,
+                render,
+                upscale,
+                jitter,
+                vectors_scale: scale,
+                pre_exposure,
+                reset,
+            };
+            if crate::xess::dispatch(xess, list, state, &asked).is_ok() {
+                out_code = FFX_OK;
+                crate::dlssfg::dispatched(
+                    list,
+                    title_list,
+                    &crate::dlssfg::Dispatched {
+                        depth: title_depth,
+                        vectors: title_vectors,
+                        render,
+                        upscale,
+                        vectors_scale: scale,
+                        jitter,
+                        reset,
+                        planes: [read(desc, 0x19C), read(desc, 0x1A0)],
+                        fov: read(desc, 0x1A4),
+                        depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,
+                        vectors_jittered: ctx.flags & FFX_MV_JITTERED != 0,
+                        vectors_at_output: ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0,
+                    },
+                );
+            }
+        });
+        return out_code;
     }
     let Some(ngx) = NGX.get() else { return FFX_ERROR };
     let dispatch = ctx.dispatches.fetch_add(1, Relaxed).wrapping_add(1);

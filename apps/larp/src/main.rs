@@ -139,6 +139,18 @@ enum Command {
         #[arg(long)]
         jobs: Option<std::num::NonZeroUsize>,
     },
+    /// Pre-translate every shader container into `LARP_CACHE_DIR/shaders`
+    /// without starting the game.
+    #[command(name = "prepare-shaders")]
+    PrepareShaders {
+        paths: Vec<PathBuf>,
+        /// Also create a host D3D12 pipeline for each emitted shader.
+        #[arg(long)]
+        pipelines: bool,
+        /// Worker threads (default: every logical core).
+        #[arg(long)]
+        jobs: Option<std::num::NonZeroUsize>,
+    },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
         exe: PathBuf,
@@ -282,6 +294,16 @@ fn main() -> Result<()> {
                 larp_hle::translate_as_host(n);
             }
             translate::run(paths, validate, pipelines, list, jobs.map(std::num::NonZeroUsize::get))
+        }
+        Command::PrepareShaders {
+            paths,
+            pipelines,
+            jobs,
+        } => {
+            if let Some(n) = view_limit_from_env(std::env::var("LARP_VIEW_LIMIT").ok().as_deref()) {
+                larp_hle::translate_as_host(n);
+            }
+            translate::prepare_shaders(paths, pipelines, jobs.map(std::num::NonZeroUsize::get))
         }
         Command::Run {
             exe,

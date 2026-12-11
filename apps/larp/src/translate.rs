@@ -167,6 +167,116 @@ struct Checks {
     host: Option<(Host, emit::HostShader)>,
 }
 
+pub fn prepare_shaders(
+    paths: Vec<PathBuf>,
+    pipelines: bool,
+    jobs: Option<usize>,
+) -> Result<()> {
+    let paths = crate::default_paths(paths)?;
+    let cfg = larp_core::Config::load()?;
+    larp_hle::modules::d3d12x::use_shader_cache(
+        cfg.cache_subdir("shaders")?,
+        cfg.cache_subdir("pipelines")?,
+    );
+    shader_replace::open().map_err(anyhow::Error::msg)?;
+    if let Some(n) = host_max_wave_from_env(std::env::var("LARP_HOST_MAX_WAVE").ok().as_deref()) {
+        larp_shader::emit::set_host_max_wave(n);
+    }
+    let nvidia = std::env::var("LARP_HOST_NVIDIA").ok().is_some_and(|v| {
+        let s = v.trim();
+        s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true")
+    });
+    larp_shader::emit::set_host_nvidia(nvidia);
+    let shared_host = if pipelines {
+        Some((Host::new().map_err(anyhow::Error::msg)?, host::stub_ps()))
+    } else {
+        None
+    };
+    let threads =
+        jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
+    let mut files = Vec::new();
+    for root in &paths {
+        for entry in walkdir::WalkDir::new(root)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
+            if entry.file_type().is_file() && entry.metadata().map_or(0, |m| m.len()) <= MAX_FILE {
+                files.push(entry.into_path());
+            }
+        }
+    }
+    let total_files = files.len();
+    let total_steps = total_files * 100;
+    let last_step = AtomicUsize::new(0);
+    let seen = Mutex::new(HashSet::new());
+    let cached_ok = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
+    let pipelines_ok = AtomicUsize::new(0);
+    for (idx, file) in files.iter().enumerate() {
+        let Ok(data) = std::fs::read(file) else {
+            continue;
+        };
+        let jobs = sources(&data);
+        if jobs.is_empty() {
+            continue;
+        }
+        let job_count = jobs.len();
+        let next = AtomicUsize::new(0);
+        let done_in_file = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..threads.min(job_count) {
+                s.spawn(|| {
+                    while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if let Some(bytes) = job.bytes() {
+                            let hash = *blake3::hash(&bytes).as_bytes();
+                            if lock(&seen).insert(hash) {
+                                match larp_hle::modules::d3d12x::cache_host_shader(&bytes) {
+                                    Ok(shader) => {
+                                        cached_ok.fetch_add(1, Ordering::Relaxed);
+                                        if let Some((h, stub_ps)) = &shared_host {
+                                            let made = match shader.stage {
+                                                HwStage::Vs => h.pipeline(&shader, stub_ps).map(drop),
+                                                HwStage::Cs => h.compute_pipeline(&shader).map(drop),
+                                                HwStage::Ms => h.mesh_pipeline(&shader, stub_ps).map(drop),
+                                                _ => host::stub_vs(&shader).and_then(|vs| h.pipeline(&vs, &shader).map(drop)),
+                                            };
+                                            if made.is_ok() {
+                                                pipelines_ok.fetch_add(1, Ordering::Relaxed);
+                                            }
+                                        }
+                                    }
+                                    Err(_) => {
+                                        failed.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                        }
+                        let done = done_in_file.fetch_add(1, Ordering::Relaxed) + 1;
+                        if done % 200 == 0 || done == job_count {
+                            let step = idx * 100 + (done * 100) / job_count;
+                            if last_step.fetch_max(step, Ordering::Relaxed) < step {
+                                println!("PROGRESS {step}/{total_steps}");
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        let end_step = (idx + 1) * 100;
+        if last_step.fetch_max(end_step, Ordering::Relaxed) < end_step {
+            println!("PROGRESS {end_step}/{total_steps}");
+        }
+    }
+    println!("PROGRESS {total_steps}/{total_steps}");
+    println!(
+        "prepared     {} shaders cached ({} failed), {} pipelines warmed",
+        cached_ok.load(Ordering::Relaxed),
+        failed.load(Ordering::Relaxed),
+        pipelines_ok.load(Ordering::Relaxed),
+    );
+    Ok(())
+}
+
 pub fn run(
     paths: Vec<PathBuf>,
     validate: bool,

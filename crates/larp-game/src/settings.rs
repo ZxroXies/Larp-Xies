@@ -83,6 +83,12 @@ pub enum Target {
     /// The title's stuck weather put right (`larp_hle::weather`): 0 off,
     /// 1 on.
     WeatherFix,
+    /// Live ambient & scenario pedestrian crowd density multiplier (`larp_hle::population`).
+    CrowdDensity,
+    /// Live road & parked vehicle traffic density multiplier (`larp_hle::population`).
+    TrafficDensity,
+    /// Graphics / resolution preset (`0 = custom`, `1 = vodka`, `2 = quality`).
+    GraphicsPreset,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -119,6 +125,8 @@ impl Target {
             Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
             Target::Fov(_) => Some("the title's own"),
             Target::WeatherFix => Some("off"),
+            Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
+            Target::GraphicsPreset => Some("custom"),
         }
     }
 
@@ -142,6 +150,9 @@ impl Target {
             | Target::TextureDetail
             | Target::PipelineSkipNew
             | Target::WeatherFix
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::GraphicsPreset
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::Vignette
@@ -383,7 +394,7 @@ pub const SETTINGS: &[Setting] = &[
         label: "Upscaler",
         about: "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1) or DittoSR (its folder dittosr beside larp.exe, or LARP_DITTOSR_PATH), in place of the title's own (off), which renders at two thirds of the output size unless the render scale is set.",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0)],
+        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0), c("xess", 4.0)],
         when: When::Reset,
         env: Some("LARP_UPSCALER"),
     },
@@ -534,7 +545,7 @@ pub const SETTINGS: &[Setting] = &[
         label: "Frame generator",
         about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, AMD FSR's, MVFG, the layer's own (any card, up to 6x), or DittoSR's (its ini's frame_gen=1). Each works with each upscaler.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("ditto", 4.0)],
+        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("ditto", 4.0), c("xess", 5.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
     },
@@ -621,6 +632,42 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Start("the hook is placed once, before the title starts"),
         env: Some("LARP_WEATHER_FIX"),
+    },
+    Setting {
+        key: "graphics_preset",
+        page: Page::Picture,
+        label: "Graphics preset",
+        about: "Switch between Performance, Quality & Performance (spec-aware), Vodka, Larp, or Custom.",
+        target: Target::GraphicsPreset,
+        choices: &[
+            c("custom", 0.0),
+            c("vodka", 1.0),
+            c("quality", 2.0),
+            c("performance", 3.0),
+            c("quality_performance", 4.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_GRAPHICS_PRESET"),
+    },
+    Setting {
+        key: "crowd_density",
+        page: Page::Picture,
+        label: "Crowd density",
+        about: "Live ambient and scenario pedestrian crowd density multiplier.",
+        target: Target::CrowdDensity,
+        choices: &[c("0%", 0.0), c("25%", 0.25), c("50%", 0.5), c("75%", 0.75), c("100%", 1.0)],
+        when: When::Now,
+        env: Some("LARP_CROWD_DENSITY"),
+    },
+    Setting {
+        key: "traffic_density",
+        page: Page::Picture,
+        label: "Traffic density",
+        about: "Live road and parked vehicle traffic density multiplier.",
+        target: Target::TrafficDensity,
+        choices: &[c("0%", 0.0), c("25%", 0.25), c("50%", 0.5), c("75%", 0.75), c("100%", 1.0)],
+        when: When::Now,
+        env: Some("LARP_TRAFFIC_DENSITY"),
     },
     Setting {
         key: "scaling_mode",

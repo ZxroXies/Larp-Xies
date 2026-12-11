@@ -49,7 +49,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -1247,8 +1247,62 @@ fn forget(pending: &Pending, name: &str, blob: &Arc<[u8]>) {
     COUNTS.queue.fetch_sub(1, Relaxed);
 }
 
+struct ByteGate {
+    bytes: Mutex<u64>,
+    room: Condvar,
+}
+
+impl ByteGate {
+    const fn new() -> ByteGate {
+        ByteGate { bytes: Mutex::new(0), room: Condvar::new() }
+    }
+
+    fn acquire(&self, len: u64, cap: u64, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        let mut bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if *bytes == 0 || bytes.saturating_add(len) <= cap {
+                *bytes += len;
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            bytes = self.room.wait_timeout(bytes, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+
+    fn release(&self, len: u64) {
+        let mut bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        *bytes = bytes.saturating_sub(len);
+        self.room.notify_all();
+    }
+}
+
+static QUEUED_BYTES: ByteGate = ByteGate::new();
+const QUEUE_CAP: u64 = 512 << 20;
+const QUEUE_FLOOR: u64 = 64 << 20;
+const ROOM_PATIENCE: Duration = Duration::from_millis(25);
+
+fn queue_cap(headroom: Option<u64>) -> u64 {
+    headroom.map_or(QUEUE_CAP, |h| (h / 8).clamp(QUEUE_FLOOR, QUEUE_CAP))
+}
+
 /// Sends `job` to the writer, started on first use; whether it went.
 fn send(job: Job) -> bool {
+    let entry_len = match &job {
+        Job::Entry { blob, .. } => {
+            let len = blob.len() as u64;
+            let cap = queue_cap(crate::host::available_commit_headroom());
+            let patience = if IN_PLAY_NOW.get() { Duration::ZERO } else { ROOM_PATIENCE };
+            if !QUEUED_BYTES.acquire(len, cap, patience) {
+                return false;
+            }
+            Some(len)
+        }
+        Job::Created => None,
+    };
     static WRITER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
         let (sender, jobs) = channel::<Job>();
@@ -1262,12 +1316,14 @@ fn send(job: Job) -> bool {
             for job in jobs {
                 match job {
                     Job::Entry { dir, pending, known, name, blob, replace } => {
+                        let len = blob.len() as u64;
                         if write(&dir, &name, &blob, replace)
                             && let Some(known) = &known
                         {
                             known.note(&name);
                         }
                         forget(&pending, &name, &blob);
+                        QUEUED_BYTES.release(len);
                     }
                     Job::Created => {
                         save_created();
@@ -1284,9 +1340,13 @@ fn send(job: Job) -> bool {
             }
         }
     });
-    writer
+    let sent = writer
         .as_ref()
-        .is_some_and(|sender| sender.lock().unwrap_or_else(|e| e.into_inner()).send(job).is_ok())
+        .is_some_and(|sender| sender.lock().unwrap_or_else(|e| e.into_inner()).send(job).is_ok());
+    if !sent && let Some(len) = entry_len {
+        QUEUED_BYTES.release(len);
+    }
+    sent
 }
 
 /// The temporary name beside an entry's `path` that [`write`] writes it to

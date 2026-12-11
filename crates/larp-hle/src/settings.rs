@@ -289,7 +289,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" => Some(1.0),
             "2" => Some(2.0),
             "3" => Some(3.0),
-            "4" if s.target == Target::FrameGenerator => Some(4.0),
+            "4" => Some(4.0),
+            "5" if s.target == Target::FrameGenerator => Some(5.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
@@ -334,6 +335,26 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::FilmGrain
         | Target::LensFlares
         | Target::WeatherFix => switch_value(&text),
+        Target::CrowdDensity | Target::TrafficDensity => {
+            let trimmed = text.trim();
+            s.choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(trimmed))
+                .map(|c| c.value)
+                .or_else(|| {
+                    trimmed
+                        .strip_suffix('%')
+                        .and_then(|p| p.trim().parse::<f64>().ok())
+                        .map(|p| p / 100.0)
+                        .or_else(|| trimmed.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && (0.0..=1.5).contains(v))
+                })
+        }
+        Target::GraphicsPreset => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value),
         // Nits, any number of the variable's range (`larp_gpu::hdr`).
         Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
         Target::HdrPeakNits => nits_value(&text, 200.0, 10_000.0),
@@ -405,6 +426,61 @@ fn ours(target: Target, value: Option<f64>) {
         Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::WeatherFix => crate::weather::set(value.map(|v| v >= 0.5)),
+        Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
+        Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
+        Target::GraphicsPreset => match value.map(|v| v as u32) {
+            Some(1) => {
+                // Vodka Performance preset (live F10 toggle)
+                larp_gpu::dlss::ask_scale(0.5);
+                larp_gpu::cardmem::ask_texture_drop(1);
+                crate::population::set_crowd(Some(0.5));
+                crate::population::set_traffic(Some(0.5));
+                crate::screenfx::set(crate::screenfx::Effect::Vignette, true);
+                crate::screenfx::set(crate::screenfx::Effect::FilmGrain, true);
+                crate::screenfx::set(crate::screenfx::Effect::LensFlares, true);
+            }
+            Some(2) => {
+                // XeisPort / Larp-Xies Quality preset (live F10 toggle)
+                larp_gpu::dlss::ask_scale(2.0 / 3.0);
+                larp_gpu::cardmem::ask_texture_drop(0);
+                crate::population::set_crowd(Some(1.0));
+                crate::population::set_traffic(Some(1.0));
+                crate::screenfx::set(crate::screenfx::Effect::Vignette, false);
+                crate::screenfx::set(crate::screenfx::Effect::FilmGrain, false);
+                crate::screenfx::set(crate::screenfx::Effect::LensFlares, false);
+            }
+            Some(3) => {
+                // Spec-aware Performance preset (max native FPS + low stutter)
+                let vram_mb = larp_gpu::nvidia_vram_mb().unwrap_or(8192);
+                let drop = if vram_mb <= 6656 { 2 } else if vram_mb <= 9728 { 1 } else { 0 };
+                larp_gpu::dlss::ask_scale(0.5);
+                larp_gpu::cardmem::ask_texture_drop(drop);
+                crate::population::set_crowd(Some(0.5));
+                crate::population::set_traffic(Some(0.5));
+                crate::screenfx::set(crate::screenfx::Effect::Vignette, true);
+                crate::screenfx::set(crate::screenfx::Effect::FilmGrain, true);
+                crate::screenfx::set(crate::screenfx::Effect::LensFlares, true);
+            }
+            Some(4) => {
+                // Spec-aware Quality & Performance preset (sharp look + smooth pacing)
+                let vram_mb = larp_gpu::nvidia_vram_mb().unwrap_or(8192);
+                let (scale, drop, pop) = if vram_mb <= 6656 {
+                    (0.5, 1, 0.65)
+                } else if vram_mb <= 9728 {
+                    (0.58, 0, 0.75)
+                } else {
+                    (2.0 / 3.0, 0, 0.85)
+                };
+                larp_gpu::dlss::ask_scale(scale);
+                larp_gpu::cardmem::ask_texture_drop(drop);
+                crate::population::set_crowd(Some(pop));
+                crate::population::set_traffic(Some(pop));
+                crate::screenfx::set(crate::screenfx::Effect::Vignette, true);
+                crate::screenfx::set(crate::screenfx::Effect::FilmGrain, true);
+                crate::screenfx::set(crate::screenfx::Effect::LensFlares, false);
+            }
+            _ => {}
+        },
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
                 ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"];
@@ -460,6 +536,9 @@ fn ours_status(target: Target) -> String {
         Target::PipelineSkipNew => larp_gpu::pipeline::skip_new_status(),
         Target::NvapiCvv => larp_gpu::nvapi::status(),
         Target::WeatherFix => crate::weather::status(),
+        Target::CrowdDensity => crate::population::crowd_status(),
+        Target::TrafficDensity => crate::population::traffic_status(),
+        Target::GraphicsPreset => String::new(),
         Target::Language
         | Target::FirstPerson
         | Target::Vignette
@@ -1044,6 +1123,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::PipelineSkipNew
             | Target::WeatherFix
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::GraphicsPreset
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::Vignette
@@ -1099,6 +1181,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::PipelineSkipNew
             | Target::WeatherFix
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::GraphicsPreset
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::Vignette

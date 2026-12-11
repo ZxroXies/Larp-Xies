@@ -40,6 +40,9 @@ pub fn ensure_outside_repo(path: &Path) -> Result<(), PolicyError> {
 
     for ancestor in resolved.ancestors() {
         if ancestor.join(ROOT_MARKER).is_file() {
+            if resolved.starts_with(ancestor.join("target")) {
+                return Ok(());
+            }
             return Err(PolicyError::InsideRepo {
                 path: path.to_path_buf(),
                 root: ancestor.to_path_buf(),
