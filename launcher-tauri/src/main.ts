@@ -1544,6 +1544,52 @@ function renderMfgBannerOnPlay(): string {
     </div>`
 }
 
+function renderOptiscalerBannerOnPlay(): string {
+  if (!runtimesChecked) return ''
+  const pkg = packages.find(p => p.id === 'optiscaler')
+  if (!pkg) return ''
+  const unavailable = !config.paths.larpExe
+  const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
+  if (pkg.status === 'Missing') {
+    return `
+      <div class="mfg-inline-bar">
+        <div class="mfg-inline-info">
+          <span class="dot hollow"></span>
+          <span>
+            <strong>OptiScaler 0.9.5 (Optional)</strong>
+            <span class="mfg-inline-sub">Bridge DLSS-G inputs to XeFG/FSR3 (dxgi.dll) to test &amp; compare against native XeSS/DLSS FG.</span>
+          </span>
+        </div>
+        <div class="mfg-inline-actions">
+          <button type="button" class="btn sm" data-runtime="optiscaler" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
+            ${icons.download}<span>Install OptiScaler</span>
+          </button>
+        </div>
+      </div>`
+  }
+  const enabled = config.launch.useOptiscaler
+  return `
+    <div class="mfg-inline-bar">
+      <div class="mfg-inline-info">
+        <span class="dot ${enabled ? 'ok' : 'hollow'}"></span>
+        <span>
+          <strong>OptiScaler 0.9.5 (dxgi.dll)</strong>
+          <span class="mfg-inline-sub">${
+            enabled
+              ? 'Active · injects dxgi.dll (FGInput=dlssg, FGOutput=xefg). Press Insert in-game for menu.'
+              : 'Installed but turned off (dxgi.dll removed on launch).'
+          }</span>
+        </span>
+      </div>
+      <div class="mfg-inline-actions">
+        <label class="switch" title="Toggle OptiScaler (dxgi.dll) on launch">
+          <input type="checkbox" data-option="useOptiscaler"${enabled ? ' checked' : ''}>
+          <span class="switch-track"></span>
+        </label>
+      </div>
+    </div>`
+}
+
 function renderXessBannerOnPlay(): string {
   if (!runtimesChecked) return ''
   const up = settingValue('upscaler')
@@ -1623,7 +1669,8 @@ function renderQuickGraphicsInner(): string {
       )}
     </div>
     ${renderXessBannerOnPlay()}
-    ${renderMfgBannerOnPlay()}`
+    ${renderMfgBannerOnPlay()}
+    ${renderOptiscalerBannerOnPlay()}`
 }
 
 function updateQuickGraphics(): void {

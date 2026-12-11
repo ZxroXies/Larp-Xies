@@ -151,6 +151,87 @@ pub fn runtime_dir(exe: &Path) -> Result<PathBuf> {
         .to_owned())
 }
 
+fn sync_file_if_missing_or_diff(src: &Path, dst: &Path) -> Result<()> {
+    if !src.is_file() {
+        return Ok(());
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let same = match (fs::metadata(src), fs::metadata(dst)) {
+        (Ok(a), Ok(b)) => a.len() == b.len(),
+        _ => false,
+    };
+    if !same {
+        fs::copy(src, dst)
+            .with_context(|| format!("Copying {} to {}", src.display(), dst.display()))?;
+    }
+    Ok(())
+}
+
+fn configure_optiscaler_ini(raw: &str) -> String {
+    let mut in_framegen = false;
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_framegen = trimmed.eq_ignore_ascii_case("[FrameGen]");
+            out.push(line.to_string());
+            continue;
+        }
+        if in_framegen {
+            if trimmed.starts_with("Enabled=") {
+                out.push("Enabled=true".to_string());
+                continue;
+            }
+            if trimmed.starts_with("FGInput=") {
+                out.push("FGInput=dlssg".to_string());
+                continue;
+            }
+            if trimmed.starts_with("FGOutput=") {
+                out.push("FGOutput=xefg".to_string());
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out.join("\r\n")
+}
+
+fn sync_optiscaler(root: &Path, game_dir: &Path, enable: bool) -> Result<()> {
+    let dxgi = root.join("dxgi.dll");
+    if !enable {
+        if dxgi.exists() {
+            let _ = fs::remove_file(&dxgi);
+        }
+        return Ok(());
+    }
+    let Some(opti_dir) = resolve_runtime_dir(root, game_dir, "optiscaler", "OptiScaler.dll")
+    else {
+        anyhow::bail!(
+            "OptiScaler is enabled, but OptiScaler.dll was not found in {}. Install OptiScaler from the Runtimes tab first.",
+            root.join("optiscaler").display()
+        );
+    };
+    sync_file_if_missing_or_diff(&opti_dir.join("OptiScaler.dll"), &dxgi)?;
+    for dll in ["libxess_fg.dll", "libxell.dll", "libxess.dll"] {
+        sync_file_if_missing_or_diff(&opti_dir.join(dll), &root.join(dll))?;
+    }
+    sync_file_if_missing_or_diff(
+        &opti_dir.join("D3D12_Optiscaler").join("D3D12Core.dll"),
+        &root.join("D3D12_Optiscaler").join("D3D12Core.dll"),
+    )?;
+    let dst_ini = root.join("OptiScaler.ini");
+    if !dst_ini.exists() {
+        let src_ini = opti_dir.join("OptiScaler.ini");
+        if let Ok(raw) = fs::read_to_string(&src_ini) {
+            fs::write(&dst_ini, configure_optiscaler_ini(&raw))
+                .with_context(|| format!("Writing {}", dst_ini.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn resolve_runtime_dir(root: &Path, game_dir: &Path, subdir: &str, marker: &str) -> Option<PathBuf> {
     [root.join(subdir), game_dir.join("bin").join(subdir)]
         .into_iter()
@@ -389,11 +470,10 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
 
     let launch = &config.launch;
+    sync_optiscaler(root, &paths.game_dir, launch.use_optiscaler)?;
     let saved_settings = crate::settings::load(&paths.data_dir).unwrap_or_default();
-    let xess_fg_mult = if saved_settings
-        .get("frame_generator")
-        .map(String::as_str)
-        == Some("xess")
+    let xess_fg_mult = if !launch.use_optiscaler
+        && saved_settings.get("frame_generator").map(String::as_str) == Some("xess")
     {
         match saved_settings.get("frame_generation").map(String::as_str) {
             Some("2x") => Some("2"),
@@ -410,7 +490,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     let fg_off = saved_settings
         .get("frame_generation")
         .is_some_and(|s| s.trim().eq_ignore_ascii_case("off"));
-    let fg_wants_dlss = !fg_off && matches!(fg_gen.as_deref(), None | Some("dlss") | Some("default"));
+    let fg_wants_dlss = !fg_off
+        && (launch.use_optiscaler
+            || matches!(fg_gen.as_deref(), None | Some("dlss") | Some("default")));
     if let Some(mult) = xess_fg_mult {
         child.env("LARP_XESS_FG", mult);
         child.env("LARP_MFG_UNLOCKER", "0");

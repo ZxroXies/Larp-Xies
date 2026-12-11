@@ -1,7 +1,9 @@
 use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -15,6 +17,7 @@ use zip::ZipArchive;
 
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_MEMBER: u64 = 192 * 1024 * 1024;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Member {
     name: &'static str,
@@ -298,6 +301,48 @@ const PACKAGES: &[Package] = &[
             "ae31d1d40ad47c017e7a61c94b40ee828475ebc544bf4a84711c70b7fa46db7c",
         )],
     },
+    Package {
+        id: "optiscaler",
+        title: "OptiScaler 0.9.5",
+        detail: "Bridges DLSS-G inputs to XeFG/FSR3 Frame Generation (dxgi.dll, optiscaler/OptiScaler). Press Insert in-game for menu.",
+        folder: "optiscaler",
+        source: Source::Archive {
+            url: "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z",
+            pin: Some("77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662"),
+        },
+        members: &[
+            Member::new(
+                "OptiScaler.dll",
+                "OptiScaler.dll",
+                "e2300905b2b7e6e14c8c4b02c0c555c4582fafc92a2e36e117ce027b7e259d59",
+            ),
+            Member::new(
+                "OptiScaler.ini",
+                "OptiScaler.ini",
+                "4f3314dc1fc4ecad800b2ce99c2adf972eda3954504dc3a273487ddaab75924d",
+            ),
+            Member::new(
+                "D3D12_Optiscaler/D3D12Core.dll",
+                "D3D12_Optiscaler/D3D12Core.dll",
+                "07d286c306f8117321422affd9e6388c12d0fb4be1c7fc689d9e899324feeb24",
+            ),
+            Member::new(
+                "libxess_fg.dll",
+                "libxess_fg.dll",
+                "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27",
+            ),
+            Member::new(
+                "libxell.dll",
+                "libxell.dll",
+                "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7",
+            ),
+            Member::new(
+                "libxess.dll",
+                "libxess.dll",
+                "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+            ),
+        ],
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -475,15 +520,46 @@ fn stage(mut source: impl Read, parent: &Path, member: &Member) -> Result<NamedT
 
 type Staged<'a> = Vec<(&'a Member, NamedTempFile)>;
 
+fn extract_7z<'a>(
+    archive_path: &Path,
+    parent: &Path,
+    members: &'a [Member],
+) -> Result<Staged<'a>> {
+    let unpack_dir = tempfile::tempdir_in(parent).context("Creating 7z staging folder")?;
+    let status = Command::new("tar")
+        .arg("-xf")
+        .arg(archive_path)
+        .arg("-C")
+        .arg(unpack_dir.path())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .context("Running Windows tar to extract .7z runtime archive")?;
+    ensure!(status.success(), "Extracting .7z runtime archive failed");
+    members
+        .iter()
+        .map(|member| {
+            let path = unpack_dir.path().join(member.in_archive);
+            let file = File::open(&path)
+                .with_context(|| format!("Finding {} in extracted .7z archive", member.in_archive))?;
+            Ok((member, stage(file, parent, member)?))
+        })
+        .collect()
+}
+
 fn extract<'a>(
     mut archive: impl Read + Seek,
+    archive_path: &Path,
     parent: &Path,
     members: &'a [Member],
     pin: Option<&str>,
+    is_7z: bool,
 ) -> Result<Staged<'a>> {
     if let Some(pin) = pin {
         verify(&hash(&mut archive)?, pin, "the runtime archive")?;
         archive.seek(SeekFrom::Start(0))?;
+    }
+    if is_7z {
+        return extract_7z(archive_path, parent, members);
     }
     let mut archive = ZipArchive::new(archive).context("Opening the runtime archive")?;
     members
@@ -527,7 +603,7 @@ fn install_one(
     fs::create_dir_all(&dir)?;
     let staged = match package.source {
         Source::Archive { url, pin } => {
-            let file = download(
+            let mut file = download(
                 app,
                 client,
                 package,
@@ -536,7 +612,8 @@ fn install_one(
                 "Downloading official archive",
             )?;
             progress(app, package, "Verifying archive files", 0, None);
-            extract(file, &dir, package.members, pin)?
+            let archive_path = file.path().to_path_buf();
+            extract(&mut file, &archive_path, &dir, package.members, pin, url.ends_with(".7z"))?
         }
         Source::Files { base } => {
             let mut staged = Vec::new();
@@ -609,9 +686,17 @@ pub fn import(app: &AppHandle, root: &Path, id: &str, files: &[PathBuf]) -> Resu
             .find(|member| actual.eq_ignore_ascii_case(member.sha256))
         {
             staged.push((member, stage(source, &dir, member)?));
-        } else if let Source::Archive { pin, .. } = package.source {
+        } else if let Source::Archive { url, pin } = package.source {
             staged.extend(
-                extract(source, &dir, package.members, pin).with_context(|| {
+                extract(
+                    source,
+                    file,
+                    &dir,
+                    package.members,
+                    pin,
+                    url.ends_with(".7z"),
+                )
+                .with_context(|| {
                     format!(
                         "{} is not a verified file or archive for {}",
                         display, package.title
