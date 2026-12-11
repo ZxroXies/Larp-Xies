@@ -16480,7 +16480,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | LarpCity {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
+        let text = format!(" | XeisPort {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -16493,11 +16493,35 @@ impl Meter {
             let _ = std::thread::Builder::new()
                 .name("larp-caption".into())
                 .spawn(|| {
+                    let mut icon_applied = false;
                     loop {
                         let next = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
                         match next {
                             // SAFETY: a window handle and a NUL-terminated text.
                             Some((hwnd, text)) => unsafe {
+                                if !icon_applied {
+                                    icon_applied = true;
+                                    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+                                    use windows::Win32::UI::WindowsAndMessaging::{
+                                        ICON_BIG, ICON_SMALL, LoadIconW, SendMessageW, WM_SETICON,
+                                    };
+                                    if let Ok(hmod) = GetModuleHandleW(None)
+                                        && let Ok(hicon) = LoadIconW(Some(hmod.into()), PCWSTR(1usize as *const u16))
+                                    {
+                                        let _ = SendMessageW(
+                                            HWND(hwnd as *mut _),
+                                            WM_SETICON,
+                                            Some(WPARAM(ICON_BIG as usize)),
+                                            Some(LPARAM(hicon.0 as isize)),
+                                        );
+                                        let _ = SendMessageW(
+                                            HWND(hwnd as *mut _),
+                                            WM_SETICON,
+                                            Some(WPARAM(ICON_SMALL as usize)),
+                                            Some(LPARAM(hicon.0 as isize)),
+                                        );
+                                    }
+                                }
                                 let _ = SetWindowTextW(HWND(hwnd as *mut _), PCWSTR(text.as_ptr()));
                             },
                             None => std::thread::sleep(std::time::Duration::from_millis(100)),

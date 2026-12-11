@@ -45,5 +45,8 @@ tracy = ["larp-tracy/tracy"]
 # when asked for (`--features aftermath`).
 aftermath = ["larp-hle/aftermath"]
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [lints]
 workspace = true
