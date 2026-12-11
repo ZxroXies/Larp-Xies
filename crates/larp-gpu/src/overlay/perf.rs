@@ -139,6 +139,9 @@ fn session(t: u32) -> u32 {
 /// AMD's (one added to each), and whether Streamline presents the generated frames (our presents
 /// then count only the title's).
 pub(super) fn generation() -> (u32, &'static str, bool, bool) {
+    if let Some((_, n)) = crate::xefg::status() {
+        return (n, "XeSS", true, true);
+    }
     if crate::slfg::live() {
         let n = crate::slfg::shown_per_frame();
         return if n > 1 { (n, "DLSS", false, true) } else { (0, "", false, true) };
@@ -302,7 +305,10 @@ fn cpu_percent() -> Option<(f32, f32, f32)> {
 /// exactly `1`; the setting is passed as `LARP_CPU_OVERLAY` at start.
 fn cpu_overlay() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_CPU_OVERLAY").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_CPU_OVERLAY")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"))
+    })
 }
 
 pub(crate) use sampler::frame;
@@ -634,6 +640,12 @@ mod sampler {
             // The last minute's frames: the slowest hundredth and the
             // slowest thousandth of them, each as the mean of those
             // frames' times (at least one frame), and the longest.
+            if !self.minute.is_empty() {
+                let avg_ms = self.minute.iter().copied().sum::<f32>() / self.minute.len() as f32;
+                rows.push(line("avg fps", rate_and_time(avg_ms), Tone::Value));
+            } else {
+                rows.push(line("avg fps", "-", Tone::Dim));
+            }
             if let Some([one, tenth, longest]) = super::frame_lows(self.minute.iter().copied()) {
                 rows.push(line(larp_core::i18n::text("perf.1pct_low"), rate_and_time(one), Tone::Value));
                 rows.push(line(larp_core::i18n::text("perf.01pct_low"), rate_and_time(tenth), Tone::Value));

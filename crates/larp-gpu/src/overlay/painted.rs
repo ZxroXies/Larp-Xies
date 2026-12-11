@@ -116,14 +116,22 @@ impl Recorder {
         } else {
             0.0
         };
-        let (times, _, amd, streamline) = super::perf::generation();
+        let (times, gen_name, _, streamline) = super::perf::generation();
+        let gen_tag = match gen_name {
+            "DLSS" => "DL",
+            "XeSS" => "Xe",
+            "FSR" => "FS",
+            "MVFG" => "MV",
+            "DittoSR" => "DT",
+            _ => "",
+        };
         let (_, height) = output();
         Snapshot {
             fps: title,
             frame_ms: if title > 0.0 { 1000.0 / title } else { 0.0 },
             low1_fps: lows.map_or(0.0, |[ms, _, _]| 1000.0 / f64::from(ms)),
             avg_fps,
-            generation: (times, amd),
+            generation: (times, gen_tag),
             // (Through Streamline our presents are the title's: the generated ones are its own.)
             screen_fps: if times > 1 && streamline {
                 title * f64::from(times)
@@ -290,7 +298,7 @@ mod tests {
                 frame_ms: 16.7,
                 low1_fps: 56.0,
                 avg_fps: 60.0,
-                generation: (2, false),
+                generation: (2, "DL"),
                 screen_fps: 120.0,
                 counted: true,
                 height: h,
