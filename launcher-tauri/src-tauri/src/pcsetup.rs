@@ -249,17 +249,47 @@ fn parse_pagefile(data: &str) -> Pagefile {
     Pagefile::Custom(largest)
 }
 
+fn pagefile_drives(data: &str, fallback_drive: &str) -> Vec<String> {
+    let mut drives = Vec::new();
+    for entry in data.split("\\0").map(str::trim).filter(|e| !e.is_empty()) {
+        if entry.starts_with('?') {
+            if !drives.iter().any(|d| d == fallback_drive) {
+                drives.push(fallback_drive.to_string());
+            }
+        } else if let Some(colon) = entry.find(':')
+            && colon == 1
+        {
+            let drive = format!("{}:", entry.chars().next().unwrap().to_ascii_uppercase());
+            if !drives.iter().any(|d| d == &drive) {
+                drives.push(drive);
+            }
+        }
+    }
+    if drives.is_empty() {
+        drives.push(fallback_drive.to_string());
+    }
+    drives
+}
+
 fn check_pagefile(facts: &Facts) -> Check {
     let title = "Windows pagefile";
-    let state = reg_value(MEMORY_KEY, "PagingFiles").map(|d| parse_pagefile(&d));
+    let raw = reg_value(MEMORY_KEY, "PagingFiles");
+    let state = raw.as_deref().map(parse_pagefile);
     let ram_mb = (facts.ram_gb.max(0.0) * 1024.0) as u64;
     let min_commit_mb: u64 = 36 * 1024;
     let wanted_mb = min_commit_mb.saturating_sub(ram_mb).max(16 * 1024);
     let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-    let sys_free_gb = free_gb(Path::new(&format!("{sys_drive}\\")));
+    let drives = raw
+        .as_deref()
+        .map(|d| pagefile_drives(d, &sys_drive))
+        .unwrap_or_else(|| vec![sys_drive.clone()]);
+    let best_free = drives
+        .iter()
+        .filter_map(|drv| free_gb(Path::new(&format!("{drv}\\"))).map(|f| (drv.clone(), f)))
+        .max_by(|a, b| a.1.total_cmp(&b.1));
     match state {
         Some(Pagefile::Managed) => {
-            if let Some(free) = sys_free_gb
+            if let Some((ref drv, free)) = best_free
                 && free < 20.0
             {
                 Check::new(
@@ -267,11 +297,17 @@ fn check_pagefile(facts: &Facts) -> Check {
                     title,
                     Status::Warn,
                     format!(
-                        "System managed, but only {free:.1} GB free on {sys_drive} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455."
+                        "System managed on {drv}, but only {free:.1} GB free — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455."
                     ),
                 )
             } else {
-                Check::new("pagefile", title, Status::Ok, "System managed: Windows grows it when the game needs more memory.")
+                let loc = best_free.map(|(d, _)| d).unwrap_or(sys_drive);
+                Check::new(
+                    "pagefile",
+                    title,
+                    Status::Ok,
+                    format!("System managed ({loc}): Windows grows it when the game needs more memory."),
+                )
             }
         }
         Some(Pagefile::Custom(mb)) if mb >= wanted_mb => {

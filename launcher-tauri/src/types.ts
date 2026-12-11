@@ -18,6 +18,23 @@ export interface Paths {
   shaderReplace: string
 }
 
+export interface LogAnalysis {
+  samples: number
+  fgSamples: number
+  fgLabel: string
+  nativeAvgFps: number
+  nativeMedianFps: number
+  native1PctLow: number
+  nativeMaxFps: number
+  fgAvgFps: number
+  fgMaxFps: number
+  avgPrepMs: number
+  peakVramMb: number
+  vramBudgetMb: number
+  over50ms: number
+  over100ms: number
+}
+
 export interface SavedPreset {
   id: string
   name: string
@@ -56,6 +73,9 @@ export interface LaunchOptions {
   useMfgUnlocker: boolean
   mfgUnlocker: string
   useOptiscaler: boolean
+  optiscalerFgOutput: string
+  optiscalerShortcut: string
+  pipelineWorkers: number | null
   customPresets: SavedPreset[]
 }
 

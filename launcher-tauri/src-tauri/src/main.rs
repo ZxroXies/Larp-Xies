@@ -458,6 +458,185 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
     })())
 }
 
+#[tauri::command]
+fn export_settings_ini(
+    state: State<'_, Launcher>,
+    data_dir: PathBuf,
+    dest: PathBuf,
+    overrides: Option<settings::Values>,
+) -> Reply<()> {
+    let _io = state.settings_io.lock().unwrap();
+    reply((|| -> Result<()> {
+        let data = config::data_dir(&data_dir)?;
+        let mut current = settings::load(&data)?;
+        if let Some(extra) = overrides {
+            for (k, v) in extra {
+                if v == settings::DEFAULT {
+                    current.remove(&k);
+                } else {
+                    current.insert(k, v);
+                }
+            }
+        }
+        let body = settings::export_ini(&current);
+        settings::atomic_write(&dest, body.as_bytes())
+    })())
+}
+
+#[tauri::command]
+fn import_settings_ini(
+    state: State<'_, Launcher>,
+    data_dir: PathBuf,
+    src: PathBuf,
+) -> Reply<settings::Values> {
+    let _io = state.settings_io.lock().unwrap();
+    reply((|| -> Result<settings::Values> {
+        let data = config::data_dir(&data_dir)?;
+        let text = fs::read_to_string(&src)
+            .with_context(|| format!("Reading {}", src.display()))?;
+        settings::import_ini(&data, &text)
+    })())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogAnalysis {
+    samples: usize,
+    fg_samples: usize,
+    fg_label: String,
+    native_avg_fps: f64,
+    native_median_fps: f64,
+    native_1_pct_low: f64,
+    native_max_fps: f64,
+    fg_avg_fps: f64,
+    fg_max_fps: f64,
+    avg_prep_ms: f64,
+    peak_vram_mb: u64,
+    vram_budget_mb: u64,
+    over_50ms: u64,
+    over_100ms: u64,
+}
+
+fn parse_number_before<'a>(s: &'a str, marker: &str) -> Option<f64> {
+    let idx = s.find(marker)?;
+    let prefix = s[..idx].trim_end();
+    let token = prefix
+        .rsplit(|c: char| !c.is_ascii_digit() && c != '.')
+        .next()?;
+    token.parse::<f64>().ok()
+}
+
+fn parse_number_after<'a>(s: &'a str, marker: &str) -> Option<f64> {
+    let idx = s.find(marker)?;
+    let rest = s[idx + marker.len()..].trim_start();
+    let token = rest
+        .split(|c: char| !c.is_ascii_digit() && c != '.')
+        .next()?;
+    token.parse::<f64>().ok()
+}
+
+#[tauri::command]
+fn analyze_last_log(state: State<'_, Launcher>) -> Result<LogAnalysis, String> {
+    let candidates = [
+        state.base.join("logs").join("launcher.log"),
+        state.base.join("logs").join("play.log"),
+    ];
+    let log_path = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| "No launcher.log or play.log found in logs/ yet.".to_string())?;
+    let text = fs::read_to_string(&log_path).map_err(|e| e.to_string())?;
+    let lines: Vec<&str> = text.lines().collect();
+    let last_m1 = lines.iter().rposition(|l| l.contains("minute 1:")).unwrap_or(0);
+    let start = last_m1.saturating_sub(120);
+    let session = &lines[start..];
+
+    let mut host_fps = Vec::new();
+    let mut prep_ms = Vec::new();
+    let mut fg_fps = Vec::new();
+    let mut fg_label = String::from("FG");
+    let mut over_50ms: u64 = 0;
+    let mut over_100ms: u64 = 0;
+    let mut peak_vram_mb: u64 = 0;
+    let mut vram_budget_mb: u64 = 0;
+
+    for &l in session {
+        if l.contains("larp_gpu::host:") && l.contains("ms/frame") {
+            if let Some(fps) = parse_number_before(l, " fps,") {
+                host_fps.push(fps);
+            }
+            if let Some(prep) = parse_number_before(l, " ms preparing") {
+                prep_ms.push(prep);
+            }
+        }
+        if l.contains("pictures shown") {
+            if l.contains("xefg:") {
+                fg_label = "XeSS FG".into();
+            } else if l.contains("dlssfg") || l.contains("slfg") {
+                fg_label = "DLSS FG".into();
+            }
+            if let Some(pics) = parse_number_before(l, " pictures shown") {
+                fg_fps.push(pics);
+            }
+            if let Some(o50) = parse_number_before(l, " over 50 ms") {
+                over_50ms += o50 as u64;
+            }
+            if let Some(o100) = parse_number_before(l, " over 100 ms") {
+                over_100ms += o100 as u64;
+            }
+        }
+        if l.contains("the card's own in use ") {
+            if let Some(used) = parse_number_after(l, "the card's own in use ") {
+                peak_vram_mb = peak_vram_mb.max(used as u64);
+            }
+            if let Some(budget) = parse_number_after(l, "of a budget of ") {
+                vram_budget_mb = vram_budget_mb.max(budget as u64);
+            }
+        }
+    }
+
+    if host_fps.is_empty() {
+        return Err("No gameplay frame samples found in the last session log.".into());
+    }
+
+    let n = host_fps.len();
+    let native_avg_fps = host_fps.iter().sum::<f64>() / n as f64;
+    let mut sorted = host_fps.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let native_median_fps = sorted[n / 2];
+    let native_1_pct_low = sorted[(n / 100).min(n - 1)];
+    let native_max_fps = *sorted.last().unwrap_or(&0.0);
+    let avg_prep_ms = if prep_ms.is_empty() {
+        0.0
+    } else {
+        prep_ms.iter().sum::<f64>() / prep_ms.len() as f64
+    };
+    let fg_samples = fg_fps.len();
+    let fg_avg_fps = if fg_samples == 0 {
+        0.0
+    } else {
+        fg_fps.iter().sum::<f64>() / fg_samples as f64
+    };
+    let fg_max_fps = fg_fps.iter().copied().fold(0.0_f64, f64::max);
+
+    Ok(LogAnalysis {
+        samples: n,
+        fg_samples,
+        fg_label,
+        native_avg_fps,
+        native_median_fps,
+        native_1_pct_low,
+        native_max_fps,
+        fg_avg_fps,
+        fg_max_fps,
+        avg_prep_ms,
+        peak_vram_mb,
+        vram_budget_mb,
+        over_50ms,
+        over_100ms,
+    })
+}
+
 /// The build's identity (`build.rs`), kept in the executable as
 /// `XeisPort-BUILD-ID:<id>;` for scripts/build-release.ps1 to check.
 #[used]
@@ -534,6 +713,9 @@ fn main() {
             set_nv_heap,
             bundle_logs_zip,
             clear_shader_cache,
+            analyze_last_log,
+            export_settings_ini,
+            import_settings_ini,
         ])
         .run(tauri::generate_context!())
         .expect("LARP Launcher failed to start");

@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import {
   advancedEngineFields,
   advancedGroup,
@@ -48,6 +48,7 @@ import {
 import type {
   AutoCenterMode,
   Bindings,
+  LogAnalysis,
   BindingsPayload,
   Bootstrap,
   Config,
@@ -351,6 +352,8 @@ const CUSTOM_PRESET_KEYS = [
 ] as const
 
 let savingCustomPreset = false
+let importingCustomPreset = false
+let lastLogAnalysis: LogAnalysis | null = null
 
 function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
   label: string
@@ -574,6 +577,14 @@ function renderGraphicsPresetPicker(showTable: boolean): string {
     )
     .join('')
 
+  const importRow = importingCustomPreset
+    ? `<div class="custom-preset-save-row" style="display:flex;gap:6px;align-items:center;margin-top:6px;">
+         <input type="text" id="import-preset-json" class="input sm" placeholder="Paste preset JSON..." style="width:180px;padding:4px 8px;font-size:12px;">
+         <button type="button" class="btn sm primary" data-action="confirm-import-custom-preset">Import</button>
+         <button type="button" class="btn sm ghost" data-action="cancel-import-custom-preset">Cancel</button>
+       </div>`
+    : ''
+
   const customPresetActions =
     active === 'custom'
       ? savingCustomPreset
@@ -582,12 +593,22 @@ function renderGraphicsPresetPicker(showTable: boolean): string {
              <button type="button" class="btn sm primary" data-action="confirm-save-custom-preset">Save</button>
              <button type="button" class="btn sm ghost" data-action="cancel-save-custom-preset">Cancel</button>
            </div>`
-        : `<button type="button" class="btn sm ghost" data-action="save-custom-preset" style="align-self:flex-start;margin-top:4px;font-size:11px;padding:3px 8px;">Wanna save it for later?</button>`
-      : ''
+        : `<div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
+             <button type="button" class="btn sm ghost" data-action="save-custom-preset" style="font-size:11px;padding:3px 8px;">Wanna save it for later?</button>
+             <button type="button" class="btn sm ghost" data-action="open-import-preset" style="font-size:11px;padding:3px 8px;">Import JSON</button>
+           </div>${importRow}`
+      : importingCustomPreset
+        ? importRow
+        : ''
 
-  const deleteUserPresetBtn = activeUserPreset
-    ? `<button type="button" class="btn sm ghost" data-action="delete-custom-preset" data-preset-id="${esc(activeUserPreset.id)}" title="Delete saved preset" style="font-size:11px;padding:4px 8px;color:var(--danger);">Delete</button>`
-    : ''
+  const deleteUserPresetBtn = `
+    <button type="button" class="btn sm ghost" data-action="export-settings-ini" title="Export settings to larp-settings-export.ini (compatible with F10 Import)" style="font-size:11px;padding:4px 8px;">Export</button>
+    <button type="button" class="btn sm ghost" data-action="import-settings-ini" title="Import settings from a .ini file (compatible with F10 Export)" style="font-size:11px;padding:4px 8px;">Import</button>
+    ${
+      activeUserPreset
+        ? `<button type="button" class="btn sm ghost" data-action="delete-custom-preset" data-preset-id="${esc(activeUserPreset.id)}" title="Delete saved preset" style="font-size:11px;padding:4px 8px;color:var(--danger);">Delete</button>`
+        : ''
+    }`
 
   if (!showTable) {
     return `
@@ -1630,6 +1651,8 @@ function renderOptiscalerBannerOnPlay(): string {
       </div>`
   }
   const enabled = config.launch.useOptiscaler
+  const fgOut = config.launch.optiscalerFgOutput || 'xefg'
+  const shortcut = config.launch.optiscalerShortcut || 'auto'
   return `
     <div class="mfg-inline-bar">
       <div class="mfg-inline-info">
@@ -1638,12 +1661,27 @@ function renderOptiscalerBannerOnPlay(): string {
           <strong>OptiScaler 0.9.5 (dxgi.dll)</strong>
           <span class="mfg-inline-sub">${
             enabled
-              ? 'Active · injects dxgi.dll (FGInput=dlssg, FGOutput=xefg). Press Insert in-game for menu.'
+              ? `Active · FGInput=dlssg, FGOutput=${esc(fgOut)}. Shortcut=${esc(shortcut)}.`
               : 'Installed but turned off (dxgi.dll removed on launch).'
           }</span>
         </span>
       </div>
-      <div class="mfg-inline-actions">
+      <div class="mfg-inline-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        ${
+          enabled
+            ? `<select class="select-native" data-option="optiscalerFgOutput" aria-label="OptiScaler FG Output" style="min-width:92px;padding:4px 24px 4px 8px;font-size:12px;">
+                 <option value="xefg"${fgOut === 'xefg' ? ' selected' : ''}>FG: XeFG</option>
+                 <option value="fsr3"${fgOut === 'fsr3' ? ' selected' : ''}>FG: FSR3</option>
+                 <option value="dlssg"${fgOut === 'dlssg' ? ' selected' : ''}>FG: DLSSG</option>
+               </select>
+               <select class="select-native" data-option="optiscalerShortcut" aria-label="OptiScaler Menu Key" style="min-width:96px;padding:4px 24px 4px 8px;font-size:12px;">
+                 <option value="auto"${shortcut === 'auto' ? ' selected' : ''}>Key: Auto</option>
+                 <option value="0x2D"${shortcut === '0x2D' ? ' selected' : ''}>Key: Insert</option>
+                 <option value="0x24"${shortcut === '0x24' ? ' selected' : ''}>Key: Home</option>
+                 <option value="0x7B"${shortcut === '0x7B' ? ' selected' : ''}>Key: F12</option>
+               </select>`
+            : ''
+        }
         <label class="switch" title="Toggle OptiScaler (dxgi.dll) on launch">
           <input type="checkbox" data-option="useOptiscaler"${enabled ? ' checked' : ''}>
           <span class="switch-track"></span>
@@ -2860,6 +2898,12 @@ function renderSettings(): string {
         </div>
         <div class="settings-header-right">
           <span class="sync-pill" id="settings-sync-pill"><span class="dot ok"></span><span>Auto-saved</span></span>
+          <button type="button" class="link-btn quiet" data-action="export-settings-ini" title="Export settings (.ini)">
+            ${icons.download}<span>Export</span>
+          </button>
+          <button type="button" class="link-btn quiet" data-action="import-settings-ini" title="Import settings (.ini)">
+            ${icons.upload}<span>Import</span>
+          </button>
           <button type="button" class="link-btn quiet" id="reset-tab-btn" data-action="reset-tab">
             ${icons.revert}<span>Reset tab</span>
           </button>
@@ -3131,6 +3175,21 @@ function updateConsoleFilterCounts(): void {
 
 function renderConsole(): string {
   const counts = logFilterCounts()
+  const summaryHtml = lastLogAnalysis
+    ? `<div class="mfg-inline-bar" style="margin-bottom:10px;">
+         <div class="mfg-inline-info">
+           <span class="dot ok"></span>
+           <span>
+             <strong>Last Run Summary (${lastLogAnalysis.samples} windows)</strong>
+             <span class="mfg-inline-sub">
+               Native: <strong>${lastLogAnalysis.nativeAvgFps.toFixed(2)} FPS</strong> avg · ${lastLogAnalysis.nativeMedianFps.toFixed(1)} median · ${lastLogAnalysis.native1PctLow.toFixed(1)} 1% low · ${lastLogAnalysis.nativeMaxFps.toFixed(1)} max
+               ${lastLogAnalysis.fgSamples > 0 ? ` | ${esc(lastLogAnalysis.fgLabel)}: <strong>${lastLogAnalysis.fgAvgFps.toFixed(2)} FPS</strong> avg (${lastLogAnalysis.fgMaxFps.toFixed(1)} max)` : ''}
+               | Prep: ${lastLogAnalysis.avgPrepMs.toFixed(2)} ms · VRAM: ${lastLogAnalysis.peakVramMb}/${lastLogAnalysis.vramBudgetMb} MB · Hitches: ${lastLogAnalysis.over50ms} (>50ms), ${lastLogAnalysis.over100ms} (>100ms)
+             </span>
+           </span>
+         </div>
+       </div>`
+    : ''
   return `
     <div class="console-shell">
       <div class="console-toolbar">
@@ -3149,12 +3208,14 @@ function renderConsole(): string {
           <button type="button" class="filter-pill" id="toggle-autoscroll" data-action="toggle-autoscroll" aria-pressed="${autoScroll}">
             <span>Auto-scroll</span>
           </button>
+          <button type="button" class="btn sm primary" data-action="analyze-last-log">Analyze Last Run</button>
           <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>Copy</span></button>
           <button type="button" class="btn sm" data-action="clear-logs">Clear</button>
           <button type="button" class="btn sm" data-action="bundle-logs-zip">${icons.download}<span>Bundle Logs ZIP</span></button>
           <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>Open Logs Folder</span></button>
         </div>
       </div>
+      ${summaryHtml}
       <div class="console-surface">
         <div class="console-output" id="log-console" role="log" aria-label="Process output" tabindex="0"></div>
         <button type="button" class="btn sm primary jump-latest" id="jump-latest" data-action="jump-latest" hidden>Jump to latest</button>
@@ -3715,6 +3776,8 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
     else if (target.type === 'number') value = target.value === '' ? null : target.valueAsNumber
   } else if (key === 'subrenderWorkers') {
     value = Number(target.value)
+  } else if (key === 'pipelineWorkers') {
+    value = target.value === '' ? null : Number(target.value)
   }
   if (
     typeof value === 'number' &&
@@ -4270,6 +4333,100 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await saveConfig()
       refreshSettingsViewPreservingFocus()
       setNotice('Deleted custom preset.')
+      break
+    }
+    case 'export-custom-preset': {
+      const pid = triggerBtn?.dataset.presetId
+      const found = (config.launch.customPresets ?? []).find(p => p.id === pid)
+      if (!found) break
+      await navigator.clipboard.writeText(JSON.stringify({ name: found.name, values: found.values }))
+      setNotice(`Copied preset "${found.name}" JSON to clipboard.`)
+      break
+    }
+    case 'open-import-preset':
+      importingCustomPreset = true
+      savingCustomPreset = false
+      refreshSettingsViewPreservingFocus()
+      el<HTMLInputElement>('import-preset-json')?.focus()
+      break
+    case 'cancel-import-custom-preset':
+      importingCustomPreset = false
+      refreshSettingsViewPreservingFocus()
+      break
+    case 'confirm-import-custom-preset': {
+      const raw = (el<HTMLInputElement>('import-preset-json')?.value ?? '').trim()
+      if (!raw) {
+        setNotice('Paste preset JSON first.', true)
+        break
+      }
+      try {
+        const parsed = JSON.parse(raw) as { name?: string; values?: Values }
+        const name = (parsed?.name ?? '').trim()
+        if (!name || !parsed?.values || typeof parsed.values !== 'object') {
+          setNotice('Invalid preset JSON (expected {"name": "...", "values": {...}}).', true)
+          break
+        }
+        const filtered: Values = {}
+        for (const key of CUSTOM_PRESET_KEYS) {
+          if (typeof parsed.values[key] === 'string') {
+            filtered[key] = parsed.values[key]
+          }
+        }
+        if (Object.keys(filtered).length === 0) {
+          setNotice('Preset JSON contained no valid graphics settings.', true)
+          break
+        }
+        const id = `p_${Date.now()}`
+        config.launch.customPresets = [
+          ...(config.launch.customPresets ?? []).filter(
+            p => p.name.toLowerCase() !== name.toLowerCase(),
+          ),
+          { id, name, values: filtered },
+        ]
+        importingCustomPreset = false
+        await saveConfig()
+        applyGraphicsPreset(`user:${id}`)
+        setNotice(`Imported and applied "${name}".`)
+      } catch {
+        setNotice('Could not parse preset JSON.', true)
+      }
+      break
+    }
+    case 'analyze-last-log': {
+      lastLogAnalysis = await invoke<LogAnalysis>('analyze_last_log')
+      renderPane()
+      break
+    }
+    case 'export-settings-ini': {
+      const dest = await save({
+        title: 'Export XeisPort / LarpCity Settings',
+        defaultPath: 'larp-settings-export.ini',
+        filters: [{ name: 'Settings INI', extensions: ['ini'] }],
+      })
+      if (!dest) break
+      await invoke('export_settings_ini', {
+        dataDir: config.paths.dataDir,
+        dest,
+        overrides: pendingSettingWrites,
+      })
+      setNotice(`Exported settings to ${baseName(dest)}.`)
+      break
+    }
+    case 'import-settings-ini': {
+      const src = await open({
+        title: 'Import XeisPort / LarpCity Settings',
+        multiple: false,
+        filters: [{ name: 'Settings INI', extensions: ['ini'] }],
+      })
+      if (!src || Array.isArray(src)) break
+      const imported = await invoke<Values>('import_settings_ini', {
+        dataDir: config.paths.dataDir,
+        src,
+      })
+      pendingSettingWrites = {}
+      values = imported
+      refreshSettingsViewPreservingFocus()
+      setNotice(`Imported settings from ${baseName(src)}.`)
       break
     }
     case 'install-dlss-fg': {
@@ -5121,7 +5278,7 @@ function mountShell(): void {
             <span class="live-chip-label" id="topbar-live-label"></span>
           </span>
         </button>
-        <span class="foot-fork" title="Launcher UI forked from skuza-oss/vodka under GPL-3.0-or-later">Forked from Vodka (GPL-3.0)</span>
+        <span class="foot-fork" title="Launcher UI forked from skuza-oss/vodka under GPL-3.0-or-later">This launcher is forked from Vodka (GPL-3.0)</span>
         <button type="button" class="btn text" data-process="shaders" title="Translate and cache the game's shaders ahead of play">
           ${icons.shaders}<span>Prepare Shaders</span>
         </button>

@@ -169,17 +169,27 @@ fn sync_file_if_missing_or_diff(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn configure_optiscaler_ini(raw: &str) -> String {
-    let mut in_framegen = false;
+fn configure_optiscaler_ini(raw: &str, fg_output: &str, shortcut: &str) -> String {
+    let mut section = String::new();
     let mut out = Vec::new();
+    let fg_out = match fg_output.trim().to_ascii_lowercase().as_str() {
+        "fsr3" | "fsr" | "nukems" => "fsr3",
+        "dlssg" | "dlss" => "dlssg",
+        _ => "xefg",
+    };
+    let key = if shortcut.trim().is_empty() {
+        "auto"
+    } else {
+        shortcut.trim()
+    };
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_framegen = trimmed.eq_ignore_ascii_case("[FrameGen]");
+            section = trimmed.to_ascii_lowercase();
             out.push(line.to_string());
             continue;
         }
-        if in_framegen {
+        if section == "[framegen]" {
             if trimmed.starts_with("Enabled=") {
                 out.push("Enabled=true".to_string());
                 continue;
@@ -189,16 +199,25 @@ fn configure_optiscaler_ini(raw: &str) -> String {
                 continue;
             }
             if trimmed.starts_with("FGOutput=") {
-                out.push("FGOutput=xefg".to_string());
+                out.push(format!("FGOutput={fg_out}"));
                 continue;
             }
+        } else if section == "[menu]" && trimmed.starts_with("ShortcutKey=") {
+            out.push(format!("ShortcutKey={key}"));
+            continue;
         }
         out.push(line.to_string());
     }
     out.join("\r\n")
 }
 
-fn sync_optiscaler(root: &Path, game_dir: &Path, enable: bool) -> Result<()> {
+fn sync_optiscaler(
+    root: &Path,
+    game_dir: &Path,
+    enable: bool,
+    fg_output: &str,
+    shortcut: &str,
+) -> Result<()> {
     let dxgi = root.join("dxgi.dll");
     if !enable {
         if dxgi.exists() {
@@ -222,12 +241,14 @@ fn sync_optiscaler(root: &Path, game_dir: &Path, enable: bool) -> Result<()> {
         &root.join("D3D12_Optiscaler").join("D3D12Core.dll"),
     )?;
     let dst_ini = root.join("OptiScaler.ini");
-    if !dst_ini.exists() {
-        let src_ini = opti_dir.join("OptiScaler.ini");
-        if let Ok(raw) = fs::read_to_string(&src_ini) {
-            fs::write(&dst_ini, configure_optiscaler_ini(&raw))
-                .with_context(|| format!("Writing {}", dst_ini.display()))?;
-        }
+    let ini_src = if dst_ini.is_file() {
+        dst_ini.clone()
+    } else {
+        opti_dir.join("OptiScaler.ini")
+    };
+    if let Ok(raw) = fs::read_to_string(&ini_src) {
+        let updated = configure_optiscaler_ini(&raw, fg_output, shortcut);
+        fs::write(&dst_ini, updated).with_context(|| format!("Writing {}", dst_ini.display()))?;
     }
     Ok(())
 }
@@ -333,6 +354,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_OWNED",
     "LARP_RT",
     "LARP_SUBRENDER_WORKERS",
+    "LARP_PRELOAD_THREADS",
     "LARP_LAZY_PIPELINES",
     "LARP_ASYNC_PIPELINES",
     "LARP_PIPELINE_WAIT_MS",
@@ -470,7 +492,13 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
 
     let launch = &config.launch;
-    sync_optiscaler(root, &paths.game_dir, launch.use_optiscaler)?;
+    sync_optiscaler(
+        root,
+        &paths.game_dir,
+        launch.use_optiscaler,
+        &launch.optiscaler_fg_output,
+        &launch.optiscaler_shortcut,
+    )?;
     let saved_settings = crate::settings::load(&paths.data_dir).unwrap_or_default();
     let xess_fg_mult = if !launch.use_optiscaler
         && saved_settings.get("frame_generator").map(String::as_str) == Some("xess")
@@ -543,6 +571,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_OWNED", owned.join(","));
     }
 
+    if let Some(workers) = launch.pipeline_workers {
+        child.env("LARP_PRELOAD_THREADS", workers.clamp(1, 32).to_string());
+    }
     child
         .env("LARP_RT", "hardware")
         .env(

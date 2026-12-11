@@ -123,6 +123,46 @@ pub fn load(data_dir: &Path) -> Result<Values> {
     Ok(parse(&read_optional(&path(data_dir))?))
 }
 
+pub fn export_ini(current: &Values) -> String {
+    let mut out = String::from(
+        "; LarpCity settings export (XeisPort Launcher). Share this file and import it with\r\n\
+         ; F10 > Import settings or XeisPort Launcher > Import.\r\n\
+         ; Never in it: folders (pipeline cache), paths, DLLs, device names,\r\n\
+         ; memory budgets. Unknown keys are ignored and invalid values skipped.\r\n\
+         \r\n\
+         [larp-settings]\r\n\
+         format = larp-settings\r\n\
+         version = 1\r\n\
+         \r\n\
+         [settings]\r\n",
+    );
+    for def in SETTINGS.iter().filter(|def| !at_launch(def)) {
+        let val = current
+            .get(def.key)
+            .map(String::as_str)
+            .unwrap_or(DEFAULT);
+        out.push_str(&format!("{} = {}\r\n", def.key, val));
+    }
+    out
+}
+
+pub fn import_ini(data_dir: &Path, text: &str) -> Result<Values> {
+    let parsed = parse(text);
+    let mut changes = Values::new();
+    for def in SETTINGS.iter().filter(|def| !at_launch(def)) {
+        let val = parsed
+            .get(def.key)
+            .cloned()
+            .unwrap_or_else(|| DEFAULT.to_string());
+        changes.insert(def.key.to_string(), val);
+    }
+    let path = path(data_dir);
+    let existing = read_optional(&path)?;
+    let rewritten = rewrite(&existing, &changes)?;
+    atomic_write(&path, rewritten.as_bytes())?;
+    Ok(parsed)
+}
+
 fn comment_only(line: &str) -> Option<String> {
     let (_, value) = line.split_once('=')?;
     let i = value.find([';', '#'])?;

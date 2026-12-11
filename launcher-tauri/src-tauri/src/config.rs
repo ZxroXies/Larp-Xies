@@ -80,6 +80,9 @@ pub struct LaunchOptions {
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
     pub use_optiscaler: bool,
+    pub optiscaler_fg_output: String,
+    pub optiscaler_shortcut: String,
+    pub pipeline_workers: Option<u8>,
     pub custom_presets: Vec<SavedPreset>,
 }
 
@@ -117,6 +120,9 @@ impl Default for LaunchOptions {
             use_mfg_unlocker: true,
             mfg_unlocker: PathBuf::new(),
             use_optiscaler: false,
+            optiscaler_fg_output: "xefg".into(),
+            optiscaler_shortcut: "auto".into(),
+            pipeline_workers: None,
             custom_presets: Vec::new(),
         }
     }
