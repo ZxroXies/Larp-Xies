@@ -337,14 +337,23 @@ function renderSavesTab(): string {
     </div>`
 }
 
-type BuiltinGraphicsPresetId = 'performance' | 'super_perf' | 'ultimate_perf' | 'quality_performance' | 'super_quality' | 'vodka' | 'larp' | 'xeisport' | 'custom'
+type BuiltinGraphicsPresetId = 'performance' | 'super_perf' | 'ultimate_perf' | 'quality_performance' | 'smooth_ultra' | 'super_quality' | 'vodka' | 'larp' | 'xeisport' | 'custom'
 type GraphicsPresetId = BuiltinGraphicsPresetId | `user:${string}`
 
 const CUSTOM_PRESET_KEYS = [
   'upscaler_mode',
+  'reflex',
   'crowd_density',
   'traffic_density',
   'texture_detail',
+  'volumetrics_quality',
+  'water_quality',
+  'reflection_quality',
+  'local_shadow_quality',
+  'particle_quality',
+  'mirror_quality',
+  'bvh_quality',
+  'rt_local_shadows',
   'motion_blur',
   'vignette',
   'film_grain',
@@ -354,6 +363,52 @@ const CUSTOM_PRESET_KEYS = [
 let savingCustomPreset = false
 let importingCustomPreset = false
 let lastLogAnalysis: LogAnalysis | null = null
+let benchmarkTimer: number | null = null
+
+interface RunHistoryEntry {
+  at: string
+  mode: string
+  preset: string
+  nativeAvgFps: number
+  native1PctLow: number
+  fgAvgFps: number
+  peakVramMb: number
+  over100ms: number
+}
+
+function loadRunHistory(): RunHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem('XeisPort.runHistory')
+    return raw ? (JSON.parse(raw) as RunHistoryEntry[]) : []
+  } catch {
+    return []
+  }
+}
+
+function recordRunHistory(res: LogAnalysis): void {
+  const fgMode = config.launch.useOptiscaler
+    ? `OptiScaler (${config.launch.optiscalerFgOutput || 'xefg'})`
+    : res.fgSamples > 0
+      ? res.fgLabel
+      : 'Native'
+  const preset = detectGraphicsPreset()
+  const entry: RunHistoryEntry = {
+    at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    mode: `${fgMode} · ${settingValue('upscaler')}`,
+    preset: preset.startsWith('user:') ? 'Custom' : preset,
+    nativeAvgFps: res.nativeAvgFps,
+    native1PctLow: res.native1PctLow,
+    fgAvgFps: res.fgAvgFps,
+    peakVramMb: res.peakVramMb,
+    over100ms: res.over100ms,
+  }
+  const hist = [entry, ...loadRunHistory()].slice(0, 8)
+  try {
+    localStorage.setItem('XeisPort.runHistory', JSON.stringify(hist))
+  } catch {
+    // ignore quota
+  }
+}
 
 function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
   label: string
@@ -365,13 +420,17 @@ function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
     const tex = vramGb <= 6.5 ? '2 levels down' : vramGb <= 9.5 ? '1 level down' : 'full'
     return {
       label: 'Performance',
-      summary: `Spec-tuned Max FPS: 0.5× Performance scale · 50% crowds & traffic · ${tex} textures · post-FX off (stops 100ms stutters)`,
+      summary: `Spec-tuned Max FPS: 0.5× scale · 50% crowds/traffic · ${tex} textures · low volumetrics/water/reflections · post-FX off`,
       values: {
         graphics_preset: 'performance',
         upscaler_mode: 'performance',
         crowd_density: '50%',
         traffic_density: '50%',
         texture_detail: tex,
+        volumetrics_quality: 'low',
+        water_quality: 'low',
+        reflection_quality: 'low',
+        bvh_quality: 'low',
         motion_blur: 'off',
         vignette: 'off',
         film_grain: 'off',
@@ -382,13 +441,17 @@ function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
   if (id === 'super_perf') {
     return {
       label: 'Super Perf',
-      summary: '0.5× Performance scale · 25% crowds & traffic · 2 mips down · post-FX off (Higher FPS & lower VRAM)',
+      summary: '0.5× scale · 25% crowds/traffic · 2 mips down · low volumetrics/water/reflections · post-FX off',
       values: {
         graphics_preset: 'performance',
         upscaler_mode: 'performance',
         crowd_density: '25%',
         traffic_density: '25%',
         texture_detail: '2 levels down',
+        volumetrics_quality: 'low',
+        water_quality: 'low',
+        reflection_quality: 'low',
+        bvh_quality: 'low',
         motion_blur: 'off',
         vignette: 'off',
         film_grain: 'off',
@@ -399,13 +462,43 @@ function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
   if (id === 'ultimate_perf') {
     return {
       label: 'Ultimate Perf',
-      summary: '0.333× Ultra Performance scale · 0% crowds & traffic · 2 mips down · post-FX off (Extreme FPS)',
+      summary: '0.333× Ultra Perf · 0% crowds/traffic · 2 mips down · low volumetrics/water/reflections · post-FX off',
       values: {
         graphics_preset: 'performance',
         upscaler_mode: 'ultra performance',
         crowd_density: '0%',
         traffic_density: '0%',
         texture_detail: '2 levels down',
+        volumetrics_quality: 'low',
+        water_quality: 'low',
+        reflection_quality: 'low',
+        bvh_quality: 'low',
+        motion_blur: 'off',
+        vignette: 'off',
+        film_grain: 'off',
+        lens_flares: 'off',
+      },
+    }
+  }
+  if (id === 'smooth_ultra') {
+    return {
+      label: 'Smooth Ultra',
+      summary: '0.77× Ultra Quality · Reflex On · 100% live crowds/traffic · low shadows/particles/mirrors/volumetrics/water · RT local low',
+      values: {
+        graphics_preset: 'custom',
+        upscaler_mode: 'ultra quality',
+        reflex: 'on',
+        crowd_density: '100%',
+        traffic_density: '100%',
+        texture_detail: 'full',
+        volumetrics_quality: 'low',
+        water_quality: 'low',
+        reflection_quality: 'low',
+        local_shadow_quality: 'low',
+        particle_quality: 'low',
+        mirror_quality: 'low',
+        rt_local_shadows: 'low',
+        bvh_quality: 'low',
         motion_blur: 'off',
         vignette: 'off',
         film_grain: 'off',
@@ -431,7 +524,7 @@ function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
     }
   }
   if (id === 'quality_performance') {
-    const scale = vramGb <= 6.5 ? 'performance' : vramGb <= 9.5 ? 'balanced' : 'quality'
+    const scale = vramGb <= 6.5 ? 'performance' : vramGb <= 7.5 ? 'balanced' : 'ultra quality'
     const tex = vramGb <= 6.5 ? '1 level down' : 'full'
     const pop = vramGb <= 6.5 ? '50%' : vramGb <= 9.5 ? '75%' : '100%'
     return {
@@ -502,7 +595,7 @@ function specPresetValues(id: Exclude<BuiltinGraphicsPresetId, 'custom'>): {
 }
 
 function detectGraphicsPreset(): GraphicsPresetId {
-  for (const id of ['ultimate_perf', 'super_perf', 'performance', 'quality_performance', 'super_quality', 'vodka', 'larp', 'xeisport'] as const) {
+  for (const id of ['ultimate_perf', 'super_perf', 'performance', 'quality_performance', 'smooth_ultra', 'super_quality', 'vodka', 'larp', 'xeisport'] as const) {
     const entries = Object.entries(specPresetValues(id).values)
     if (entries.every(([k, v]) => settingValue(k) === v)) return id
   }
@@ -557,6 +650,7 @@ function renderGraphicsPresetPicker(showTable: boolean): string {
     ['super_perf', 'Super Perf'],
     ['ultimate_perf', 'Ultimate Perf'],
     ['quality_performance', 'Quality & Perf'],
+    ['smooth_ultra', 'Smooth Ultra'],
     ['super_quality', 'Super Quality'],
     ['vodka', 'Vodka'],
     ['larp', 'Larp'],
@@ -654,7 +748,11 @@ function renderGraphicsPresetPicker(showTable: boolean): string {
         </div>
         <div class="preset-col${active === 'quality_performance' ? ' is-active' : ''}">
           <strong>Quality &amp; Perf (Spec-Auto)</strong>
-          <span>Auto scale/crowd/mips by VRAM · Flares on; blur, grain &amp; vignette off</span>
+          <span>Auto scale/crowd/mips by VRAM (Ultra Quality on 8 GB+ GPUs) · Flares on; blur, grain &amp; vignette off</span>
+        </div>
+        <div class="preset-col${active === 'smooth_ultra' ? ' is-active' : ''}">
+          <strong>Smooth Ultra (8 GB+ GPUs)</strong>
+          <span>0.77× Ultra Quality · Reflex On · 100% live crowd/traffic · Low shadows/particles/mirrors/volumetrics/water · RT local low</span>
         </div>
         <div class="preset-col${active === 'super_quality' ? ' is-active' : ''}">
           <strong>Super Quality</strong>
@@ -1748,7 +1846,7 @@ function renderQuickGraphicsInner(): string {
       ${row('Resolution', 'Size of the game window.', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
         'Upscaler',
-        'Draws at a lower resolution and upscales the picture.',
+        'Draws at a lower resolution and upscales. Tip: On 8 GB+ GPUs (RTX 3060 Ti / 3070 / 3080+), Quality / Ultra Quality often gives smoother 1% lows than Balanced/Performance.',
         renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
           renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       )}
@@ -1758,7 +1856,9 @@ function renderQuickGraphicsInner(): string {
           ? 'Intel XeSS runs at 2× on NVIDIA/AMD (3×/4× require Intel Arc). Seen to be smoother & higher FPS than DLSS FG in many cases.'
           : !fgOff && gen === 'fsr'
             ? 'AMD FSR inserts 1 generated frame (2×) on any GPU.'
-            : 'Inserts generated frames between rendered ones. Tip: XeSS FG has been seen to be smoother than DLSS FG in many cases.',
+            : !fgOff && gen === 'dlss' && settingValue('reflex') === 'boost'
+              ? 'DLSS FG + Reflex Boost can trigger Streamline pacing resets (dlfg1323) when GPU-bound. Try XeSS FG, OptiScaler (xefg), or Reflex: On.'
+              : 'Inserts generated frames between rendered ones. Tip: XeSS FG has been seen to be smoother than DLSS FG in many cases.',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
@@ -1767,10 +1867,38 @@ function renderQuickGraphicsInner(): string {
         'Highest frame rate the game runs at.',
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
+      ${row(
+        'Crowd density',
+        'Pedestrian count on streets. Higher = livelier world; lowering reduces CPU load and boosts FPS.',
+        renderSegmentedHtml('setting', 'crowd_density', settingValue('crowd_density'), segmentedTitleControls.crowd_density),
+      )}
+      ${row(
+        'Traffic density',
+        'Road & parked car count. Higher = livelier streets; lowering reduces CPU load and boosts FPS.',
+        renderSegmentedHtml('setting', 'traffic_density', settingValue('traffic_density'), segmentedTitleControls.traffic_density),
+      )}
     </div>
+    ${renderVramTextureSuggestionBanner()}
     ${renderXessBannerOnPlay()}
     ${renderMfgBannerOnPlay()}
     ${renderOptiscalerBannerOnPlay()}`
+}
+
+function renderVramTextureSuggestionBanner(): string {
+  const vramGb = hardware?.vramBytes ? hardware.vramBytes / (1024 ** 3) : null
+  const tex = String(settingValue('texture_detail') ?? 'default').toLowerCase()
+  if (vramGb === null || vramGb > 8.5 || (tex !== 'full' && tex !== 'default')) return ''
+  return `
+    <div class="info-banner" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div>
+        <strong>${vramGb.toFixed(0)} GB VRAM detected</strong>
+        <span>Texture Detail <strong>1 level down</strong> is suggested in Settings → Graphics to prevent shared VRAM spill (kept as-is unless you change it).</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-shrink:0;">
+        <button type="button" class="btn sm ghost" data-action="notice-open-graphics">Settings → Graphics</button>
+        <button type="button" class="btn sm primary" data-action="notice-open-setup">Open PC Setup</button>
+      </div>
+    </div>`
 }
 
 function updateQuickGraphics(): void {
@@ -1793,6 +1921,13 @@ function renderFactsBarInner(): string {
       ? `${verifiedCount}/${totalCount} runtimes verified`
       : `${totalCount - verifiedCount} runtime${totalCount - verifiedCount === 1 ? '' : 's'} missing`
 
+  const lastRunPill = lastLogAnalysis
+    ? `<button type="button" class="fact-item clickable" data-tab="Console" title="Last recorded session (${lastLogAnalysis.samples} windows)">
+         <span class="dot ok"></span>
+         <span>Last run: ${lastLogAnalysis.nativeAvgFps.toFixed(1)} FPS${lastLogAnalysis.fgSamples > 0 ? ` (${lastLogAnalysis.fgAvgFps.toFixed(1)} ${esc(lastLogAnalysis.fgLabel)})` : ''} · 1% ${lastLogAnalysis.native1PctLow.toFixed(1)}</span>
+       </button>`
+    : ''
+
   return `
     <span class="fact-item" title="${esc(hardware?.gpu ?? '')}">
       <span class="dot ok"></span>
@@ -1805,7 +1940,8 @@ function renderFactsBarInner(): string {
     <button type="button" class="fact-item clickable" data-tab="Runtimes">
       <span class="dot ${!runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn'}"></span>
       <span>${esc(rtLabel)}</span>
-    </button>`
+    </button>
+    ${lastRunPill}`
 }
 
 function updateFactsBar(): void {
@@ -3190,6 +3326,45 @@ function renderConsole(): string {
          </div>
        </div>`
     : ''
+  const hist = loadRunHistory()
+  const compareHtml = hist.length
+    ? `<div class="card" style="margin-bottom:10px;padding:10px 14px;overflow-x:auto;">
+         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+           <strong style="font-size:12px;">A/B Run Comparison (Native vs XeSS FG vs DLSS FG vs OptiScaler)</strong>
+           <button type="button" class="btn sm ghost" data-action="clear-run-history" style="font-size:11px;padding:2px 8px;">Clear History</button>
+         </div>
+         <table style="width:100%;border-collapse:collapse;font-size:12px;">
+           <thead>
+             <tr style="text-align:left;opacity:0.7;border-bottom:1px solid var(--border);">
+               <th style="padding:4px 6px;">Time</th>
+               <th style="padding:4px 6px;">Mode</th>
+               <th style="padding:4px 6px;">Preset</th>
+               <th style="padding:4px 6px;">Native Avg</th>
+               <th style="padding:4px 6px;">1% Low</th>
+               <th style="padding:4px 6px;">FG Avg</th>
+               <th style="padding:4px 6px;">Peak VRAM</th>
+               <th style="padding:4px 6px;">&gt;100ms</th>
+             </tr>
+           </thead>
+           <tbody>
+             ${hist
+               .map(
+                 h => `<tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
+                         <td style="padding:4px 6px;">${esc(h.at)}</td>
+                         <td style="padding:4px 6px;">${esc(h.mode)}</td>
+                         <td style="padding:4px 6px;">${esc(h.preset)}</td>
+                         <td style="padding:4px 6px;"><strong>${h.nativeAvgFps.toFixed(1)}</strong></td>
+                         <td style="padding:4px 6px;">${h.native1PctLow.toFixed(1)}</td>
+                         <td style="padding:4px 6px;">${h.fgAvgFps > 0 ? h.fgAvgFps.toFixed(1) : '—'}</td>
+                         <td style="padding:4px 6px;">${h.peakVramMb} MB</td>
+                         <td style="padding:4px 6px;">${h.over100ms}</td>
+                       </tr>`,
+               )
+               .join('')}
+           </tbody>
+         </table>
+       </div>`
+    : ''
   return `
     <div class="console-shell">
       <div class="console-toolbar">
@@ -3209,6 +3384,7 @@ function renderConsole(): string {
             <span>Auto-scroll</span>
           </button>
           <button type="button" class="btn sm primary" data-action="analyze-last-log">Analyze Last Run</button>
+          <button type="button" class="btn sm" data-action="benchmark-60s" title="Launches the game for 60s, stops, and adds the run to the comparison table">${benchmarkTimer !== null ? '60s Bench Running…' : '60s Benchmark'}</button>
           <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>Copy</span></button>
           <button type="button" class="btn sm" data-action="clear-logs">Clear</button>
           <button type="button" class="btn sm" data-action="bundle-logs-zip">${icons.download}<span>Bundle Logs ZIP</span></button>
@@ -3216,6 +3392,7 @@ function renderConsole(): string {
         </div>
       </div>
       ${summaryHtml}
+      ${compareHtml}
       <div class="console-surface">
         <div class="console-output" id="log-console" role="log" aria-label="Process output" tabindex="0"></div>
         <button type="button" class="btn sm primary jump-latest" id="jump-latest" data-action="jump-latest" hidden>Jump to latest</button>
@@ -4133,7 +4310,10 @@ function renderMemoryTuningSection(): string {
       <div class="runtimes-summary">
         <div class="runtimes-summary-top">
           <span class="card-title">Optional Memory &amp; VRAM Tuning</span>
-          <span class="readiness-pill"><span class="dot ok"></span><span>${esc(vramText)} · ${esc(ramText)}</span></span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn sm" data-action="apply-recommended-settings" title="Run larp.exe recommend --apply to sync F10 spec recommendations">Apply F10 Spec Recommendations</button>
+            <span class="readiness-pill"><span class="dot ok"></span><span>${esc(vramText)} · ${esc(ramText)}</span></span>
+          </div>
         </div>
         <div class="runtimes-dir"><span class="runtimes-dir-text">Optional suggestions based on your GPU VRAM and system RAM. Apply each one individually if you want tighter memory control.</span></div>
       </div>
@@ -4394,7 +4574,50 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'analyze-last-log': {
       lastLogAnalysis = await invoke<LogAnalysis>('analyze_last_log')
+      recordRunHistory(lastLogAnalysis)
       renderPane()
+      break
+    }
+    case 'benchmark-60s': {
+      if (benchmarkTimer !== null || process?.active) {
+        setNotice('Stop the current run before starting a 60s benchmark.')
+        break
+      }
+      await launchProcess('play')
+      benchmarkTimer = window.setTimeout(async () => {
+        benchmarkTimer = null
+        if (process?.active) {
+          await stopProcess()
+        }
+        try {
+          lastLogAnalysis = await invoke<LogAnalysis>('analyze_last_log')
+          recordRunHistory(lastLogAnalysis)
+          selectTab('Console')
+          setNotice('60s Benchmark complete — result added to Run Comparison.')
+        } catch {
+          renderPane()
+        }
+      }, 60_000)
+      renderPane()
+      break
+    }
+    case 'clear-run-history': {
+      try {
+        localStorage.removeItem('XeisPort.runHistory')
+      } catch {
+        // ignore
+      }
+      renderPane()
+      break
+    }
+    case 'apply-recommended-settings': {
+      const msg = await invoke<string>('apply_recommended_settings', {
+        larpExe: config.paths.larpExe,
+        gameDir: config.paths.gameDir,
+        dataDir: config.paths.dataDir,
+      })
+      await refreshSettings(true)
+      setNotice(msg)
       break
     }
     case 'export-settings-ini': {
@@ -5331,7 +5554,15 @@ async function main(): Promise<void> {
         } else {
           setNotice(process.message, process.failed)
         }
-        if (process.kind === 'play') void refreshSettings()
+        if (process.kind === 'play') {
+          void refreshSettings()
+          void invoke<LogAnalysis>('analyze_last_log')
+            .then(res => {
+              lastLogAnalysis = res
+              updateFactsBar()
+            })
+            .catch(() => {})
+        }
       }
       updateChrome()
     }),
@@ -5416,6 +5647,13 @@ async function main(): Promise<void> {
       if (meta && tab === 'Play') meta.textContent = getTopbarSubtitle()
     })
     .catch(error => setNotice(error, true))
+
+  void invoke<LogAnalysis>('analyze_last_log')
+    .then(res => {
+      lastLogAnalysis = res
+      if (tab === 'Play') updateFactsBar()
+    })
+    .catch(() => {})
 }
 
 void main().catch(error => setNotice(error, true))

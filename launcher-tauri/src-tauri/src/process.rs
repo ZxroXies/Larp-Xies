@@ -355,9 +355,11 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_RT",
     "LARP_SUBRENDER_WORKERS",
     "LARP_PRELOAD_THREADS",
+    "LARP_DYNAMIC_SCALE",
     "LARP_LAZY_PIPELINES",
     "LARP_ASYNC_PIPELINES",
     "LARP_PIPELINE_WAIT_MS",
+    "LARP_PIPELINE_SKIP_NEW_MS",
     "LARP_OPT_RECORD_PRIORITY",
     "LARP_PIECES",
     "LARP_SUBMIT_AHEAD",
@@ -374,6 +376,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_LIGHTBAR",
     "LARP_MIP_BIAS",
     "LARP_DSTORAGE_CACHE_GB",
+    "LARP_DRIVER_CACHE_QUIET",
 ];
 
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
@@ -574,6 +577,10 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     if let Some(workers) = launch.pipeline_workers {
         child.env("LARP_PRELOAD_THREADS", workers.clamp(1, 32).to_string());
     }
+    child.env(
+        "LARP_DYNAMIC_SCALE",
+        if launch.dynamic_scale { "1" } else { "0" },
+    );
     child
         .env("LARP_RT", "hardware")
         .env(
@@ -586,6 +593,8 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         )
         .env("LARP_ASYNC_PIPELINES", "1")
         .env("LARP_PIPELINE_WAIT_MS", "2")
+        .env("LARP_PIPELINE_SKIP_NEW_MS", "0")
+        .env("LARP_DRIVER_CACHE_QUIET", "1")
         .env("LARP_OPT_RECORD_PRIORITY", "1")
         .env("LARP_PIECES", if launch.fast_pieces { "fast" } else { "default" })
         .env("LARP_SUBMIT_AHEAD", if launch.submit_ahead { "1" } else { "0" })
@@ -625,16 +634,41 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_DSTORAGE_CACHE_GB", cap.to_string());
     }
 
-    if let Some(mb) = launch.kept_mips_mb {
+    let vram_gb = crate::hardware::detect()
+        .vram_bytes
+        .map(|b| b as f64 / (1024.0 * 1024.0 * 1024.0));
+    let auto_kept_mips = launch.kept_mips_mb.or_else(|| {
+        vram_gb.and_then(|gb| {
+            if gb <= 6.5 {
+                Some(128)
+            } else if gb <= 8.5 {
+                Some(192)
+            } else {
+                None
+            }
+        })
+    });
+    if let Some(mb) = auto_kept_mips {
         child.env("LARP_KEPT_MIPS_MB", mb.to_string());
     }
+    let auto_stream_budget = launch.stream_budget.or_else(|| {
+        vram_gb.and_then(|gb| {
+            if gb <= 6.5 {
+                Some(2200)
+            } else if gb <= 8.5 {
+                Some(if launch.console == "series-x" { 2800 } else { 2600 })
+            } else {
+                None
+            }
+        })
+    });
     child
         .arg("run")
         .arg(paths.game_dir.join(GAME_EXE))
         .arg("--execute")
         .args(["--console", &launch.console]);
     for (flag, value) in [
-        ("--stream-budget", launch.stream_budget),
+        ("--stream-budget", auto_stream_budget),
         ("--card-budget", launch.card_budget),
     ] {
         if let Some(value) = value {
@@ -645,7 +679,44 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     if launch.skip_intro {
         child.arg("-skipToIIS");
     }
+    apply_user_ps1(root, &mut child);
     Ok(child)
+}
+
+fn apply_user_ps1(root: &Path, child: &mut Command) {
+    let mut candidates = vec![root.join("user.ps1")];
+    if let Some(parent) = root.parent() {
+        candidates.push(parent.join("user.ps1"));
+    }
+    for path in candidates {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some(rest) = line.strip_prefix("$env:") else {
+                continue;
+            };
+            let Some((key, val)) = rest.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            let val = val
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'');
+            if !key.is_empty() {
+                child.env(key, val);
+            }
+        }
+        break;
+    }
 }
 
 fn progress(text: &str) -> Option<(u64, u64)> {

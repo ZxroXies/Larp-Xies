@@ -208,6 +208,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'dynamicScale',
+    label: 'Dynamic Frame-Budget Scaling (Auto-Crowd/Traffic)',
+    description: 'Automatically steps crowd & traffic density to 0.5× during heavy frame dips (<19 FPS) to protect 1% lows, and restores 1.0× when smooth.',
+    control: 'toggle',
+  },
+  {
     key: 'subrenderWorkers',
     label: 'Subrender Workers',
     description: 'Command recording threads (valid range: 5–8; runtime clamps outside this range).',
@@ -421,6 +427,11 @@ export const graphicsTabFields: string[] = [
   'frame_rate',
   'texture_detail',
   'volumetrics_quality',
+  'water_quality',
+  'reflection_quality',
+  'mirror_quality',
+  'bvh_quality',
+  'rt_local_shadows',
   'hidePipelineBanner',
   'gamma',
   'perfOverlay',
@@ -438,7 +449,7 @@ export const postfxFields: string[] = [
 ]
 
 /** World detail & population: lower to cut CPU load in the city (applied live). */
-export const worldFields: string[] = ['crowd_density', 'traffic_density']
+export const worldFields: string[] = ['crowd_density', 'traffic_density', 'dynamicScale']
 
 /** Dedicated Upscaling & Frame Gen tab fields. */
 export const upscalingTabFields: string[] = [
@@ -497,6 +508,11 @@ export const friendlyDescriptions: Record<string, string> = {
   reflex: 'Reduces input latency, especially helpful with DLSS Frame Generation.',
   texture_detail: 'Lowering texture detail saves VRAM on 8 GB GPUs.',
   volumetrics_quality: 'Quality of volumetric fog and light shafts. Low gives noticeable native FPS & GPU headroom in fog/night scenes (applies live).',
+  water_quality: 'Quality of water simulation and reflections. Low gives extra native FPS near oceans and canals (applies live).',
+  reflection_quality: 'Quality of world and car reflections. Lowering boosts native FPS & 1% lows in traffic and neon streets (applies on reset).',
+  mirror_quality: 'Quality of vehicle and interior mirror reflections (applies on reset).',
+  bvh_quality: 'Ray-tracing structure detail (cars/world). Lowering cuts RT CPU/GPU cost while driving fast (applies live).',
+  rt_local_shadows: 'Ray-traced shadows from car headlights and streetlights. Low cuts heavy night/traffic RT cost (applies live).',
   motion_blur: 'Camera and object motion blur.',
   depth_of_field: 'Experimental. Off keeps distant scenes and backgrounds sharp (applies on next launch).',
   vignette: 'Experimental. Off removes corner darkening; uses translated composite shader on next launch.',
@@ -577,6 +593,36 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'medium', label: 'Medium' },
     { value: 'high', label: 'High' },
   ],
+  water_quality: [
+    { value: 'default', label: 'Auto' },
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+  ],
+  reflection_quality: [
+    { value: 'default', label: 'Auto' },
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+  ],
+  mirror_quality: [
+    { value: 'default', label: 'Auto' },
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+  ],
+  bvh_quality: [
+    { value: 'default', label: 'Auto' },
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+  ],
+  rt_local_shadows: [
+    { value: 'default', label: 'Auto' },
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+  ],
   taa: [
     { value: 'default', label: 'Auto' },
     { value: '0', label: 'Off (0)' },
@@ -587,6 +633,20 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'default', label: 'Auto' },
     { value: 'off', label: 'Off' },
     { value: 'on', label: 'On' },
+  ],
+  crowd_density: [
+    { value: 'default', label: 'Auto' },
+    { value: '25%', label: '25%' },
+    { value: '50%', label: '50%' },
+    { value: '75%', label: '75%' },
+    { value: '100%', label: '100%' },
+  ],
+  traffic_density: [
+    { value: 'default', label: 'Auto' },
+    { value: '25%', label: '25%' },
+    { value: '50%', label: '50%' },
+    { value: '75%', label: '75%' },
+    { value: '100%', label: '100%' },
   ],
 }
 

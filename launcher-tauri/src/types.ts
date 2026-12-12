@@ -76,6 +76,7 @@ export interface LaunchOptions {
   optiscalerFgOutput: string
   optiscalerShortcut: string
   pipelineWorkers: number | null
+  dynamicScale: boolean
   customPresets: SavedPreset[]
 }
 

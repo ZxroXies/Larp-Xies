@@ -498,6 +498,38 @@ fn import_settings_ini(
     })())
 }
 
+#[tauri::command]
+fn apply_recommended_settings(
+    state: State<'_, Launcher>,
+    larp_exe: PathBuf,
+    game_dir: PathBuf,
+    data_dir: PathBuf,
+) -> Reply<String> {
+    let _io = state.settings_io.lock().unwrap();
+    reply((|| -> Result<String> {
+        let data = config::data_dir(&data_dir)?;
+        let out = std::process::Command::new(&larp_exe)
+            .arg("recommend")
+            .arg("--apply")
+            .env("LARP_GAME_DIR", &game_dir)
+            .env("LARP_DATA_DIR", &data)
+            .output()
+            .with_context(|| format!("Running {} recommend --apply", larp_exe.display()))?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        ensure!(
+            out.status.success(),
+            "recommend failed: {}",
+            if err.is_empty() { text } else { err }
+        );
+        Ok(if text.is_empty() {
+            "Applied recommended settings for this PC.".into()
+        } else {
+            text
+        })
+    })())
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LogAnalysis {
@@ -716,6 +748,7 @@ fn main() {
             analyze_last_log,
             export_settings_ini,
             import_settings_ini,
+            apply_recommended_settings,
         ])
         .run(tauri::generate_context!())
         .expect("LARP Launcher failed to start");

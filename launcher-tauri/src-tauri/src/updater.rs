@@ -271,7 +271,10 @@ fn check_source(source: Source) -> Result<UpdateInfo> {
     let asset = release
         .assets
         .iter()
-        .find(|a| a.name.eq_ignore_ascii_case(ASSET_NAME));
+        .find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower.ends_with("-update.zip") || a.name.eq_ignore_ascii_case(ASSET_NAME)
+        });
     let checksums = release
         .assets
         .iter()
@@ -353,8 +356,13 @@ fn download_verified_zip(
         sums_resp.status()
     );
     let sums_text = sums_resp.text().context("Reading SHA256SUMS.txt")?;
-    let expected_hash = parse_checksum(&sums_text, ASSET_NAME)
-        .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}"))?;
+    let asset_name = asset_url
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(ASSET_NAME);
+    let expected_hash = parse_checksum(&sums_text, asset_name)
+        .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {asset_name}"))?;
 
     emit_progress(
         app,
@@ -423,7 +431,7 @@ fn download_verified_zip(
     let actual_hash = format!("{:x}", hasher.finalize());
     ensure!(
         actual_hash.eq_ignore_ascii_case(&expected_hash),
-        "SHA-256 mismatch for {ASSET_NAME}: expected {expected_hash}, got {actual_hash}"
+        "SHA-256 mismatch for {asset_name}: expected {expected_hash}, got {actual_hash}"
     );
 
     Ok(temp)

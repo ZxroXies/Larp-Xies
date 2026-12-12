@@ -83,6 +83,8 @@ pub struct LaunchOptions {
     pub optiscaler_fg_output: String,
     pub optiscaler_shortcut: String,
     pub pipeline_workers: Option<u8>,
+    pub dynamic_scale: bool,
+    pub config_version: u32,
     pub custom_presets: Vec<SavedPreset>,
 }
 
@@ -100,7 +102,7 @@ impl Default for LaunchOptions {
             dlss_int8: "off".into(),
             rt: "hardware".into(),
             mip_bias: None,
-            subrender_workers: 8,
+            subrender_workers: 6,
             lazy_pipelines: false,
             fast_pieces: true,
             submit_ahead: true,
@@ -123,6 +125,8 @@ impl Default for LaunchOptions {
             optiscaler_fg_output: "xefg".into(),
             optiscaler_shortcut: "auto".into(),
             pipeline_workers: None,
+            dynamic_scale: true,
+            config_version: 4,
             custom_presets: Vec::new(),
         }
     }
@@ -281,6 +285,15 @@ impl Config {
                 }
                 if config.launch.rt != "hardware" {
                     config.launch.rt = "hardware".into();
+                    dirty = true;
+                }
+                if config.launch.config_version < 4 {
+                    config.launch.config_version = 4;
+                    config.launch.dynamic_scale = true;
+                    config.launch.subrender_workers = config.launch.subrender_workers.min(6);
+                    if config.launch.stream_budget == Some(3400) {
+                        config.launch.stream_budget = None;
+                    }
                     dirty = true;
                 }
                 if dirty {
