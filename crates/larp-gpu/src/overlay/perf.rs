@@ -519,13 +519,13 @@ mod sampler {
     }
 
     /// The rate frame generation presents at, in the head.
-    const GENERATED: [u8; 3] = [132, 204, 148];
+    const GENERATED: [u8; 3] = [74, 222, 128];
 
     /// The free space of the layer's heaps, what is under [`ROW_LEAST`]
     /// together, and the card's memory no pool names.
-    const FREE: [u8; 3] = [112, 132, 162];
-    const OTHER: [u8; 3] = [136, 140, 150];
-    const UNNAMED: [u8; 3] = [84, 92, 110];
+    const FREE: [u8; 3] = [131, 103, 109];
+    const OTHER: [u8; 3] = [155, 126, 132];
+    const UNNAMED: [u8; 3] = [104, 78, 84];
 
     /// A pool with less than this on the card has no row of its own.
     const ROW_LEAST: u64 = 64 << 20;
@@ -540,10 +540,11 @@ mod sampler {
     /// under it; the smaller ones, whatever they are, in one row.
     fn memory(rows: &mut Vec<Row>, budget: u64, used: u64) {
         let a = crate::hostmem::now();
+        let t = super::super::panels::theme();
         let mut parts: Vec<(&str, u64, [u8; 3])> =
             a.largest(Place::Card).into_iter().map(|(p, bytes)| (p.name(), bytes, colour(p))).collect();
         if a.free[Place::Card as usize] > 0 {
-            parts.push((larp_core::i18n::text("perf.heaps_free"), a.free[Place::Card as usize], FREE));
+            parts.push((larp_core::i18n::text("perf.heaps_free"), a.free[Place::Card as usize], t.dim));
         }
         parts.sort_by_key(|&(_, bytes, _)| std::cmp::Reverse(bytes));
         let named = a.total(Place::Card);
@@ -554,21 +555,21 @@ mod sampler {
             band: Band::Meter { parts, mark, thick },
             spans: Vec::new(),
         };
-        let stacked = parts.iter().map(|&(_, bytes, c)| (share(bytes), c)).chain([(share(unnamed), UNNAMED)]).collect();
+        let stacked = parts.iter().map(|&(_, bytes, c)| (share(bytes), c)).chain([(share(unnamed), t.rule)]).collect();
         rows.push(meter(stacked, Some(share(budget)), 4));
         if unnamed > 0 {
             let at = parts.iter().position(|p| p.1 < unnamed).unwrap_or(parts.len());
-            parts.insert(at, (larp_core::i18n::text("perf.unnamed_vram"), unnamed, UNNAMED));
+            parts.insert(at, (larp_core::i18n::text("perf.unnamed_vram"), unnamed, t.rule));
         }
         let small: u64 = parts.iter().filter(|p| p.1 < ROW_LEAST).map(|p| p.1).sum();
         parts.retain(|p| p.1 >= ROW_LEAST);
         if small > 0 {
-            parts.push((larp_core::i18n::text("perf.smaller_pools"), small, OTHER));
+            parts.push((larp_core::i18n::text("perf.smaller_pools"), small, t.dim));
         }
         for (name, bytes, c) in parts {
             // The remainder's name in the panel's dim tone: its colour is
             // dimmer, as its bar's place is.
-            let tone = if c == UNNAMED { Tone::Dim } else { Tone::Rgb(c) };
+            let tone = if c == t.rule { Tone::Dim } else { Tone::Rgb(c) };
             let spans = vec![span(0, name, tone), right(size(bytes), Tone::Text)];
             rows.push(Row { band: Band::Plain, spans });
             rows.push(meter(vec![(share(bytes), c)], None, 2));
@@ -608,7 +609,7 @@ mod sampler {
                 if let Some(shown) = shown {
                     let shown = format!("({shown:.0})");
                     let width = shown.chars().count() as u16;
-                    head.push(span(after, shown, Tone::Rgb(GENERATED)));
+                    head.push(span(after, shown, Tone::Now));
                     after += width + 1;
                 }
                 head.push(span(after, "fps", Tone::Dim));

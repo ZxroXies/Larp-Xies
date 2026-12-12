@@ -4,7 +4,7 @@
 
 use super::super::panels::{self, Part};
 use super::canvas::{Align, Canvas};
-use super::paint::{O_CYAN, O_LABEL, O_WHITE, Snapshot};
+use super::paint::Snapshot;
 
 /// The reference's height: layouts are drawn for a screen of this many pixels and scaled to the
 /// screen's own.
@@ -19,27 +19,29 @@ pub(super) fn scale(height: u32) -> f32 {
 /// generation the rate shown), then unless hidden the frame time and the 1 % low.
 pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
     let k = scale(height) * panels::scale();
+    let t = panels::theme();
     let mut parts: Vec<(String, i32, [u8; 3])> = vec![
-        (format!("{:.0}", s.fps), 600, O_WHITE),
-        ("FPS".into(), 400, O_LABEL),
+        (format!("{:.0}", s.fps), 600, t.heading),
+        ("FPS".into(), 400, t.dim),
     ];
     if s.generation.0 > 1 {
-        parts.push(("FG".into(), 400, O_LABEL));
+        parts.push(("FG".into(), 400, t.dim));
         if !s.generation.1.is_empty() {
-            parts.push((s.generation.1.into(), 401, O_CYAN));
+            parts.push((s.generation.1.into(), 401, t.accent));
         }
-        parts.push((format!("{:.0}", s.screen_fps), 600, O_CYAN));
+        parts.push((format!("{:.0}", s.screen_fps), 600, t.ok));
     }
     if panels::shows(Part::Average) && s.counted && s.avg_fps > 0.0 {
-        parts.push((format!("{:.0}", s.avg_fps), 600, O_WHITE));
-        parts.push(("AVG".into(), 400, O_LABEL));
+        parts.push((format!("{:.0}", s.avg_fps), 600, t.heading));
+        parts.push(("AVG".into(), 400, t.dim));
     }
     if panels::shows(Part::SmallDetail) {
-        parts.push((format!("{:.1}", s.frame_ms), 600, O_WHITE));
-        parts.push(("ms".into(), 400, O_LABEL));
+        parts.push((format!("{:.1}", s.frame_ms), 600, t.heading));
+        parts.push(("ms".into(), 400, t.dim));
         if s.counted {
-            parts.push(("1%".into(), 400, O_LABEL));
-            parts.push((format!("{:.0}", s.low1_fps), 600, O_WHITE));
+            let low_color = if s.low1_fps < s.fps * 0.55 { t.warn } else { t.heading };
+            parts.push(("1%".into(), 400, t.dim));
+            parts.push((format!("{:.0}", s.low1_fps), 600, low_color));
         }
     }
     let size = 18.0;
