@@ -164,14 +164,26 @@ pub fn set_hook_targets(
 /// Marks whether crowd (`ped_desired_scale`, `ped_density`, `ped_scenario_density`)
 /// and traffic (`vehicle_density`, `vehicle_parked_density`) hook groups were all
 /// placed cleanly for this executable build. Incomplete groups stay locked at `1.0`.
+static BASE_CROWD_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0_f32
+static BASE_TRAFFIC_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0_f32
+static DYNAMIC_STEPPED_DOWN: AtomicBool = AtomicBool::new(false);
+
 pub fn mark_hooked(crowd: bool, traffic: bool) {
     STATE.mark_hooked(crowd, traffic);
+    larp_gpu::frame::on_frame_ms(tick_dynamic_budget);
 }
 
 /// Sets the live ambient pedestrian & scenario crowd density multiplier (`0.0..=1.5`, `None` -> `1.0`).
 /// Desired active-pool cap scale is clamped to `<= 1.0` so pool capacity is never exceeded.
 pub fn set_crowd(scale: Option<f32>) {
-    STATE.set_crowd(scale);
+    let clamped = clamp_scale(scale);
+    BASE_CROWD_BITS.store(clamped.to_bits(), Ordering::Relaxed);
+    let eff = if DYNAMIC_STEPPED_DOWN.load(Ordering::Relaxed) {
+        clamped * 0.5
+    } else {
+        clamped
+    };
+    STATE.set_crowd(Some(eff));
 }
 
 /// Current requested pedestrian crowd density multiplier.
@@ -186,7 +198,76 @@ pub fn crowd_cap() -> f32 {
 
 /// Sets the live road & parked traffic density multiplier (`0.0..=1.5`, `None` -> `1.0`).
 pub fn set_traffic(scale: Option<f32>) {
-    STATE.set_traffic(scale);
+    let clamped = clamp_scale(scale);
+    BASE_TRAFFIC_BITS.store(clamped.to_bits(), Ordering::Relaxed);
+    let eff = if DYNAMIC_STEPPED_DOWN.load(Ordering::Relaxed) {
+        clamped * 0.5
+    } else {
+        clamped
+    };
+    STATE.set_traffic(Some(eff));
+}
+
+fn dynamic_scale_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_DYNAMIC_SCALE")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+    })
+}
+
+/// Dynamic frame-budget scaling (`LARP_DYNAMIC_SCALE=1`): steps crowd & traffic to 0.5×
+/// during sustained heavy scenes (>52 ms rolling avg) and restores 1.0× when <38 ms.
+pub fn tick_dynamic_budget(frame_ms: f64) {
+    use std::sync::Mutex;
+    if !dynamic_scale_enabled() || !frame_ms.is_finite() || frame_ms <= 1.0 || frame_ms > 500.0 {
+        return;
+    }
+    struct BudgetState {
+        ema_ms: f64,
+        high_streak: u32,
+        low_streak: u32,
+    }
+    static BUDGET: Mutex<BudgetState> = Mutex::new(BudgetState {
+        ema_ms: 33.3,
+        high_streak: 0,
+        low_streak: 0,
+    });
+    let mut b = BUDGET.lock().unwrap_or_else(|e| e.into_inner());
+    b.ema_ms = b.ema_ms * 0.9 + frame_ms * 0.1;
+    let stepped = DYNAMIC_STEPPED_DOWN.load(Ordering::Relaxed);
+    if !stepped {
+        if b.ema_ms > 44.0 {
+            b.high_streak += 1;
+            b.low_streak = 0;
+            if b.high_streak >= 12 {
+                DYNAMIC_STEPPED_DOWN.store(true, Ordering::Relaxed);
+                b.high_streak = 0;
+                let base_c = f32::from_bits(BASE_CROWD_BITS.load(Ordering::Relaxed));
+                let base_t = f32::from_bits(BASE_TRAFFIC_BITS.load(Ordering::Relaxed));
+                STATE.set_crowd(Some((base_c * 0.75).max(base_c.min(0.5))));
+                STATE.set_traffic(Some((base_t * 0.75).max(base_t.min(0.5))));
+                tracing::info!(ema_ms = b.ema_ms, "dynamic scale: stepped crowd/traffic to 0.75x");
+            }
+        } else {
+            b.high_streak = 0;
+        }
+    } else if b.ema_ms < 34.0 {
+        b.low_streak += 1;
+        b.high_streak = 0;
+        if b.low_streak >= 90 {
+            DYNAMIC_STEPPED_DOWN.store(false, Ordering::Relaxed);
+            b.low_streak = 0;
+            let base_c = f32::from_bits(BASE_CROWD_BITS.load(Ordering::Relaxed));
+            let base_t = f32::from_bits(BASE_TRAFFIC_BITS.load(Ordering::Relaxed));
+            STATE.set_crowd(Some(base_c));
+            STATE.set_traffic(Some(base_t));
+            tracing::info!(ema_ms = b.ema_ms, "dynamic scale: restored crowd/traffic to 1.0x");
+        }
+    } else {
+        b.low_streak = 0;
+    }
 }
 
 /// Current requested vehicle traffic density multiplier.
