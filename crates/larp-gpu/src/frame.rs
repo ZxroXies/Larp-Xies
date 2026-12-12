@@ -120,6 +120,13 @@ pub(crate) extern "system" fn schedule(
     S_OK
 }
 
+static ON_FRAME_MS: std::sync::OnceLock<fn(f64)> = std::sync::OnceLock::new();
+
+/// Registers a per-frame callback receiving the elapsed milliseconds since the previous frame.
+pub fn on_frame_ms(cb: fn(f64)) {
+    let _ = ON_FRAME_MS.set(cb);
+}
+
 /// Frames begun so far (frame waits that ended).
 pub fn current() -> u64 {
     FRAME.load(Ordering::Relaxed)
@@ -210,6 +217,15 @@ pub(crate) extern "system" fn wait(
     if origin && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0) {
         // Tokens count frames (consecutive), not ticks.
         let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(cb) = ON_FRAME_MS.get() {
+            static LAST_AT: Mutex<Option<Instant>> = Mutex::new(None);
+            let now = Instant::now();
+            let mut prev = LAST_AT.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(p) = *prev {
+                cb(now.duration_since(p).as_secs_f64() * 1000.0);
+            }
+            *prev = Some(now);
+        }
         // The title's frame as it begins one: the origin event's new token.
         larp_tracy::frame_mark_named!("title frame (origin event)");
         crate::host::tick();

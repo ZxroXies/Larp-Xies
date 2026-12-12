@@ -45,7 +45,10 @@ struct Pass {
 static PASS: OnceLock<Option<Pass>> = OnceLock::new();
 
 /// A scratch buffer is reused only after every command holding it finishes.
+/// Cap total in-flight GPU detile scratch arenas at 16 MiB (2 × 8 MiB) so
+/// heavy texture-streaming bursts fall back to CPU detile instead of bloating VRAM.
 const SCRATCH_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_SCRATCH_ARENAS: usize = 2;
 struct Scratch<T> {
     buffer: T,
     used: AtomicU64,
@@ -56,12 +59,13 @@ fn output_buffer(
     bytes: u64,
     make: impl FnOnce(u64) -> Option<ID3D12Resource>,
 ) -> Option<(ID3D12Resource, u64, Option<Arc<Scratch<ID3D12Resource>>>)> {
-    output_buffer_in(&SCRATCH, bytes, make)
+    output_buffer_in(&SCRATCH, bytes, MAX_SCRATCH_ARENAS, make)
 }
 
 fn output_buffer_in<T: Clone>(
     scratch: &Mutex<Vec<Arc<Scratch<T>>>>,
     bytes: u64,
+    max_arenas: usize,
     make: impl FnOnce(u64) -> Option<T>,
 ) -> Option<(T, u64, Option<Arc<Scratch<T>>>)> {
     let len = bytes.checked_next_multiple_of(512)?;
@@ -87,6 +91,9 @@ fn output_buffer_in<T: Clone>(
         let result = (chosen.buffer.clone(), 0, Some(chosen.clone()));
         pool.retain(|a| Arc::strong_count(a) > 1 || Arc::ptr_eq(a, &chosen));
         return Some(result);
+    }
+    if pool.iter().filter(|a| Arc::strong_count(a) > 1).count() >= max_arenas {
+        return None;
     }
     drop(pool);
     let buffer = make(SCRATCH_BYTES)?;
@@ -290,7 +297,7 @@ mod tests {
     fn scratch_pool_prunes_completed_arenas() {
         let pool = Mutex::new(Vec::new());
         let make = |size| pool.try_lock().ok().map(|_| Arc::new(vec![0u8; size as usize]));
-        let reserve = |size| output_buffer_in(&pool, size, make).unwrap();
+        let reserve = |size| output_buffer_in(&pool, size, usize::MAX, make).unwrap();
         let mut holds = Vec::new();
         for _ in 0..3 {
             holds.push(reserve(SCRATCH_BYTES).2.unwrap());
@@ -310,6 +317,15 @@ mod tests {
         let pool = pool.lock().unwrap();
         assert_eq!(pool.len(), 3);
         assert!(pool.iter().filter(|a| Arc::strong_count(a) == 1).count() <= 1);
+    }
+
+    #[test]
+    fn scratch_pool_caps_in_flight_arenas_at_16_mib() {
+        let pool = Mutex::new(Vec::new());
+        let make = |size| Some(Arc::new(vec![0u8; size as usize]));
+        let _a = output_buffer_in(&pool, SCRATCH_BYTES, MAX_SCRATCH_ARENAS, make).unwrap();
+        let _b = output_buffer_in(&pool, SCRATCH_BYTES, MAX_SCRATCH_ARENAS, make).unwrap();
+        assert!(output_buffer_in(&pool, SCRATCH_BYTES, MAX_SCRATCH_ARENAS, make).is_none());
     }
 
     fn layout(

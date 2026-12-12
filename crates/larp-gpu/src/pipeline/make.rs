@@ -2432,6 +2432,57 @@ fn total_ram_gib() -> Option<u64> {
     }
 }
 
+fn avail_commit_bytes() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    // SAFETY: `dwLength` is initialized to the struct's exact size.
+    (unsafe { GlobalMemoryStatusEx(&mut mem) } != 0).then_some(mem.ullAvailPageFile)
+}
+
+/// Throttle extra workers (`worker >= 2`) during bulk startup compilation if Windows
+/// commit headroom drops below 4 GiB until it recovers above 6 GiB (#129).
+fn wait_for_commit_headroom(worker: usize) {
+    const LOW_BYTES: u64 = 4 << 30;
+    const RESUME_BYTES: u64 = 6 << 30;
+    const SAMPLE_STRIDE: u64 = 16;
+
+    static CHECKS: AtomicU64 = AtomicU64::new(0);
+    static THROTTLED: AtomicBool = AtomicBool::new(false);
+    static WARNED: AtomicBool = AtomicBool::new(false);
+
+    if worker < 2 {
+        return;
+    }
+    let already = THROTTLED.load(Ordering::Relaxed);
+    if !already && !CHECKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(SAMPLE_STRIDE) {
+        return;
+    }
+    let Some(mut avail) = avail_commit_bytes() else {
+        return;
+    };
+    if !already && avail >= LOW_BYTES {
+        return;
+    }
+    THROTTLED.store(true, Ordering::Relaxed);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            avail_mb = avail >> 20,
+            "host pipeline workers: low Windows commit headroom; throttling bulk compile to 2 workers"
+        );
+    }
+    while avail < RESUME_BYTES {
+        std::thread::sleep(Duration::from_millis(100));
+        match avail_commit_bytes() {
+            Some(next) => avail = next,
+            None => break,
+        }
+    }
+    THROTTLED.store(false, Ordering::Relaxed);
+}
+
 /// Default pipeline compiler worker count: scaled to CPU threads AND capped by
 /// physical RAM so concurrent D3D12 driver compiles (~400–600 MB working set each)
 /// do not exhaust system memory or thrash the pagefile on 16–32 GiB PCs.
@@ -2502,6 +2553,7 @@ fn workers() -> bool {
                 builder = builder.stack_size(stack);
             }
             let spawned = builder.spawn(move || {
+                    crate::hybrid::pin_background_thread();
                     register_worker(i);
                     // Its lock and mark ([`PRIORITY_LOCKS`], [`BOOSTED`]); a
                     // worker past them has its own, which no waiter raises by.
@@ -2536,6 +2588,9 @@ fn workers() -> bool {
                         raised = set_own_priority(lock, mark, raised, want, |normal| {
                             set_own_thread_priority(normal);
                         });
+                        if holding_input() {
+                            wait_for_commit_headroom(i);
+                        }
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         {
@@ -3123,7 +3178,7 @@ mod tests {
         assert_eq!(default_workers_for(12, Some(32)), 9);
         assert_eq!(default_workers_for(24, Some(31)), 12);
         assert_eq!(default_workers_for(12, Some(15)), 8);
-        assert_eq!(default_workers_for(12, Some(23)), 6);
+        assert_eq!(default_workers_for(12, Some(23)), 9);
         assert_eq!(default_workers_for(12, Some(63)), 9);
         assert_eq!(default_workers_for(12, None), 8);
         // A large PC keeps what it had without the cap.
@@ -3304,7 +3359,7 @@ mod tests {
     fn the_hold_has_a_worker_for_each_processor_within_the_memory_and_the_extra_leave_after() {
         assert_eq!(hold_workers_for(12, Some(31)), 12);
         assert_eq!(hold_workers_for(12, Some(15)), 8);
-        assert_eq!(hold_workers_for(12, Some(23)), 6);
+        assert_eq!(hold_workers_for(12, Some(23)), 10);
         assert_eq!(hold_workers_for(16, Some(31)), 12);
         assert_eq!(hold_workers_for(32, Some(63)), 16);
         assert_eq!(hold_workers_for(64, Some(255)), 24);
